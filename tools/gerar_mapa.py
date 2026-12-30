@@ -433,7 +433,7 @@ def ler_painel() -> list:
                       risco="médio", leitura="não se aplica", escrita="feita no painel",
                       passos="Ligar a impressora segurando as teclas 2 e 6"))
     comum = {"tipo": "ação", "acesso": "físico", "leitura": "não se aplica", "escrita": "feita no painel",
-             "fonte": doc.FONTE_MX51X}
+             "fonte": doc.FONTE_7016}
     itens += [item("PAINEL", chave, nome, "Entradas especiais", risco=risco, passos=passos, **comum)
               for chave, nome, risco, passos in doc.ENTRADAS]
     for prefixo, grupo, lista in (("diag", "Menu de Diagnóstico (3+6)", doc.DIAGNOSTICO),

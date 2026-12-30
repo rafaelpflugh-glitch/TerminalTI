@@ -4,14 +4,14 @@ Comandos e disparos documentados pela Lexmark, escritos com nossas palavras.
 Fontes:
 - PLI: Printer Languages and Interfaces Technical Reference (ago/2016). O suporte
   da MX611 vem da tabela "Lexmark-unique PJL commands" da referência MS312.
-- MX51x: manual de serviço 7015 (MX310/410/510/511), da mesma geração. Os menus
-  da MX611 são muito parecidos, mas cada item precisa ser conferido na máquina.
+- 7016: manual de serviço da MX610, MX611, MX617 e XM3150 (edição de fev/2025).
+  Alguns itens só aparecem com o acessório instalado (disco, finalizador, fax).
 
 Ficam fora, de propósito, os comandos de recuperação de senha e o jumper de segurança.
 """
 
 FONTE_PLI = "Referência técnica PJL da Lexmark (2016)"
-FONTE_MX51X = "Manual de serviço 7015 (MX51x), a conferir na MX611"
+FONTE_7016 = "Manual de serviço 7016 (MX61x), fev/2025"
 
 _ARQ = 'DEVICE=flash FILENAME="nome.tipo"'
 
@@ -58,6 +58,7 @@ ENTRADAS = [
     ("menu-3-6", "Entrar no Menu de Diagnóstico", "médio", "Desligar. Ligar segurando 3 e 6 até aparecer a tela de abertura. Para sair, Exit Diags reinicia a impressora."),
     ("modo-3-4-6", "Entrar no modo de motor inválido", "crítico", "Desligar. Ligar segurando 3, 4 e 6 por 10 segundos. Serve só para recarregar firmware."),
     ("modo-7-2-8", "Entrar no modo de recuperação", "crítico", "Desligar. Segurar 7, 2 e 8, ligar e soltar depois de 10 segundos. Serve só para gravar firmware por USB."),
+    ("restauracao-7-8", "Voltar o firmware ao ponto de restauração", "crítico", "Desligar. Segurar 7 e 8, ligar e soltar na tela de abertura. Desfaz a última atualização; sem ponto salvo, é ignorado."),
     ("fax-411", "Abrir o menu de serviço do fax", "alto", "Com a impressora em Pronto, digitar **411."),
     ("rede-6-7-9", "Abrir o menu de serviço da rede", "alto", "Redes/Portas > Rede padrão > Configuração da rede padrão, depois segurar 6, 7 e 9."),
 ]
@@ -83,6 +84,9 @@ DIAGNOSTICO = [
     ("Input Tray Tests > Sensor Test", "Testa os sensores das bandejas", "baixo"),
     ("Output Bin Tests > Feed Tests", "Leva folhas em branco até a saída", "médio"),
     ("Output Bin Tests > Sensor Test", "Testa o sensor da saída", "baixo"),
+    ("Finisher Tests > Staple Test", "Testa o grampeador; só com finalizador", "médio"),
+    ("Finisher Tests > Feed Test", "Leva folhas até o finalizador; só com finalizador", "médio"),
+    ("Finisher Tests > Sensor Test", "Testa os sensores do finalizador; só com finalizador", "baixo"),
     ("Base Sensor Test", "Testa entrada, saída, porta frontal e papel estreito; não acionar com a mão", "médio"),
     ("Device Tests > Quick Disk Test", "Testa o disco sem apagar dados", "médio"),
     ("Device Tests > Disk Test/Clean", "Testa o disco e apaga tudo; cerca de 1h30, sem cancelar", "crítico"),
@@ -90,6 +94,7 @@ DIAGNOSTICO = [
     ("Printer Setup > Defaults", "Troca o padrão de fábrica EUA/fora dos EUA e restaura a NVRAM", "crítico"),
     ("Printer Setup > Printed Page Count", "Mostra o contador de páginas impressas", "baixo"),
     ("Printer Setup > Permanent Page Count", "Mostra o contador permanente", "baixo"),
+    ("Printer Setup > Processor ID", "Mostra o identificador do processador da placa", "baixo"),
     ("Printer Setup > Engine Setting", "Ajustes do motor para correções de campo", "alto"),
     ("Printer Setup > Edge to Edge", "Leva as margens até a borda da folha", "médio"),
     ("EP Setup > EP Defaults", "Volta os ajustes do processo de impressão ao padrão", "alto"),
