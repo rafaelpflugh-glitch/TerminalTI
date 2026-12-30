@@ -95,6 +95,10 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"></polyline><line x1="12" y1="19" x2="20" y2="19"></line></svg>
           Engenharia
         </button>
+        <button class="nav-item" data-view="mapa">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"></polygon><line x1="8" y1="2" x2="8" y2="18"></line><line x1="16" y1="6" x2="16" y2="22"></line></svg>
+          Mapa MX611
+        </button>
       </div>
 
       <div class="sidebar-footer">
@@ -642,6 +646,38 @@ Operações críticas (firmware, wipe, NVRAM, fábrica, IP estático) sempre exi
           </div>
         </div>
       </section>
+
+      <!-- ==================== MAPA DA MX611 ==================== -->
+      <section class="view" id="view-mapa">
+        <div class="page-header">
+          <div>
+            <h1 class="page-title">Mapa MX611</h1>
+            <p class="page-sub" id="mapa-sub">Só consulta: nada é enviado à impressora.</p>
+          </div>
+        </div>
+        <div class="card">
+          <div class="mapa-filtros">
+            <input type="search" id="mapa-busca" class="input" placeholder="Buscar por nome, chave ou valor" aria-label="Buscar no mapa" />
+            <select id="mapa-canal" class="select" aria-label="Canal"><option value="">Todos os canais</option></select>
+            <select id="mapa-grupo" class="select" aria-label="Grupo"><option value="">Todos os grupos</option></select>
+            <select id="mapa-risco" class="select" aria-label="Risco">
+              <option value="">Todos os riscos</option>
+              <option>baixo</option><option>médio</option><option>alto</option><option>crítico</option>
+            </select>
+          </div>
+          <div class="mapa-resumo">
+            <span id="mapa-total">Carregando...</span>
+            <label><input type="checkbox" id="mapa-internos" /> Mostrar campos internos</label>
+          </div>
+          <div class="table-wrap">
+            <table class="table">
+              <thead><tr><th>Item</th><th>Canal</th><th>Grupo</th><th>Valores</th><th>Risco</th></tr></thead>
+              <tbody id="mapa-corpo"></tbody>
+            </table>
+          </div>
+          <button class="btn btn-sm" id="mapa-mais" hidden>Mostrar mais</button>
+        </div>
+      </section>
     </main>
 
     <!-- ==================== CONSOLE RODAPÉ RECOLHÍVEL ==================== -->
@@ -757,5 +793,6 @@ Operações críticas (firmware, wipe, NVRAM, fábrica, IP estático) sempre exi
   <div class="toast-stack" id="toast-stack"></div>
 
   <script src="/app.js"></script>
+  <script src="/mapa.js"></script>
 </body>
 </html>

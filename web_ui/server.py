@@ -526,6 +526,19 @@ def _criar_handler(ip_inicial: str):
                     self._enviar_json({"ok": False, "erro": str(err)}, status=500)
                 return
 
+            if rota == "/api/mapa":
+                arq = ROOT_DIR / "data" / "mapa_mx611.json"
+                if not arq.is_file():
+                    self.send_error(404, "Mapa ausente")
+                    return
+                raw = arq.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+
             if rota == "/" or rota == "":
                 rota = "/index.html"
 

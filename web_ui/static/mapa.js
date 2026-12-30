@@ -1,0 +1,148 @@
+/* Mapa da MX611: consulta do catálogo data/mapa_mx611.json. Somente leitura. */
+(() => {
+  const POR_PAGINA = 100;
+  const mapa = { itens: null, visiveis: POR_PAGINA };
+  const el = (id) => document.getElementById(id);
+  const semAcento = (t) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+
+  function celula(texto, classe) {
+    const td = document.createElement("td");
+    if (classe) td.className = classe;
+    td.textContent = texto;
+    return td;
+  }
+
+  function selo(texto, classe) {
+    const s = document.createElement("span");
+    s.className = `badge ${classe}`;
+    s.textContent = texto;
+    return s;
+  }
+
+  function preencher(id, valores) {
+    valores.forEach((v) => el(id).appendChild(new Option(v, v)));
+  }
+
+  function valoresAceitos(i) {
+    if (i.minimo !== undefined) return `${i.minimo} a ${i.maximo}`;
+    if (i.opcoes) return i.opcoes.length === 1 ? "1 opção" : `${i.opcoes.length} opções`;
+    return i.tipo;
+  }
+
+  function linhasDetalhe(i) {
+    const opcoes = (i.opcoes || []).map((o) => (o.texto && o.texto !== o.valor ? `${o.valor} = ${o.texto}` : o.valor));
+    const eq = i.equivalente && mapa.itens.find((x) => x.id === i.equivalente);
+    return [
+      ["Identificador", i.chave],
+      ["Acesso", i.acesso],
+      ["Leitura", i.leitura],
+      ["Escrita", i.escrita],
+      ["Página", [i.pagina_titulo, ...(i.paginas || [])].filter(Boolean).join("\n")],
+      ["Envio", i.envio && `${i.envio.metodo} ${i.envio.caminho}`],
+      ["Comando", i.comando],
+      ["OID de exemplo", i.exemplo_oid && `${i.exemplo_oid} (${i.instancias} no total)`],
+      ["Passos no painel", i.passos],
+      ["Possível equivalente remoto", eq && `${eq.canal}: ${eq.chave}`],
+      ["Observação", i.dica],
+      ["Valores", opcoes.join("\n")],
+    ].filter(([, v]) => v);
+  }
+
+  function alternarDetalhe(tr, i) {
+    if (tr.nextSibling && tr.nextSibling.classList?.contains("mapa-detalhe")) {
+      tr.nextSibling.remove();
+      return;
+    }
+    const linha = document.createElement("tr");
+    linha.className = "mapa-detalhe";
+    const td = document.createElement("td");
+    td.colSpan = 5;
+    const dl = document.createElement("dl");
+    linhasDetalhe(i).forEach(([nome, valor]) => {
+      const dt = document.createElement("dt");
+      const dd = document.createElement("dd");
+      dt.textContent = nome;
+      dd.textContent = valor;
+      dl.append(dt, dd);
+    });
+    td.appendChild(dl);
+    linha.appendChild(td);
+    tr.after(linha);
+  }
+
+  function filtrar() {
+    const termos = semAcento(el("mapa-busca").value).split(/\s+/).filter(Boolean);
+    const canal = el("mapa-canal").value;
+    const grupo = el("mapa-grupo").value;
+    const risco = el("mapa-risco").value;
+    const internos = el("mapa-internos").checked;
+    return mapa.itens.filter((i) =>
+      (!canal || i.canal === canal) && (!grupo || i.grupo === grupo) && (!risco || i.risco === risco)
+      && (internos || !i.oculto) && termos.every((t) => i._busca.includes(t)));
+  }
+
+  function desenhar() {
+    const achados = filtrar();
+    const corpo = el("mapa-corpo");
+    corpo.replaceChildren();
+    achados.slice(0, mapa.visiveis).forEach((i) => {
+      const tr = document.createElement("tr");
+      tr.className = "mapa-linha";
+      tr.tabIndex = 0;
+      const nome = celula(i.nome);
+      if (i.nome !== i.chave) {
+        const chave = document.createElement("div");
+        chave.className = "mapa-chave";
+        chave.textContent = i.chave;
+        nome.appendChild(chave);
+      }
+      const risco = document.createElement("td");
+      risco.appendChild(selo(i.risco, { baixo: "badge-muted", médio: "badge-warn", alto: "badge-warn" }[i.risco] || "badge-danger"));
+      tr.append(nome, celula(i.canal), celula(i.grupo), celula(valoresAceitos(i)), risco);
+      tr.addEventListener("click", () => alternarDetalhe(tr, i));
+      tr.addEventListener("keydown", (e) => { if (e.key === "Enter") alternarDetalhe(tr, i); });
+      corpo.appendChild(tr);
+    });
+    el("mapa-total").textContent = `${achados.length.toLocaleString("pt-BR")} de ${mapa.itens.length.toLocaleString("pt-BR")} itens`;
+    el("mapa-mais").hidden = achados.length <= mapa.visiveis;
+  }
+
+  function atualizar() {
+    mapa.visiveis = POR_PAGINA;
+    desenhar();
+  }
+
+  async function carregar() {
+    if (mapa.itens || mapa.carregando) return;
+    mapa.carregando = true;
+    try {
+      const resp = await fetch("/api/mapa");
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const dados = await resp.json();
+      mapa.itens = dados.itens;
+      mapa.itens.forEach((i) => {
+        i._busca = semAcento([i.nome, i.chave, i.grupo, i.pagina_titulo, i.secao, i.passos,
+          ...(i.opcoes || []).map((o) => o.texto)].filter(Boolean).join(" "));
+      });
+      el("mapa-sub").textContent = `${dados.modelo}, firmware ${dados.firmware}. Só consulta: nada é enviado à impressora.`;
+      preencher("mapa-canal", [...new Set(mapa.itens.map((i) => i.canal))]);
+      preencher("mapa-grupo", [...new Set(mapa.itens.map((i) => i.grupo))].sort((a, b) => a.localeCompare(b, "pt-BR")));
+      desenhar();
+    } catch (erro) {
+      el("mapa-total").textContent = `Não foi possível abrir o mapa: ${erro.message}`;
+    } finally {
+      mapa.carregando = false;
+    }
+  }
+
+  document.addEventListener("DOMContentLoaded", () => {
+    let espera;
+    el("mapa-busca").addEventListener("input", () => { clearTimeout(espera); espera = setTimeout(() => mapa.itens && atualizar(), 120); });
+    ["mapa-canal", "mapa-grupo", "mapa-risco", "mapa-internos"].forEach((id) =>
+      el(id).addEventListener("change", () => mapa.itens && atualizar()));
+    el("mapa-mais").addEventListener("click", () => { mapa.visiveis += POR_PAGINA; desenhar(); });
+    // A tela pode ser aberta pelo menu ou restaurada pela última sessão.
+    new MutationObserver(() => el("view-mapa").classList.contains("active") && carregar())
+      .observe(el("view-mapa"), { attributes: true, attributeFilter: ["class"] });
+  });
+})();

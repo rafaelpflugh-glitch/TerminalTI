@@ -55,3 +55,6 @@ config_agente.json
 config_ui.json
 historico_ips.json
 Backups/
+
+# Coleta da bancada: contem valores reais da impressora
+Mapa_Coleta/
