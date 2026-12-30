@@ -26,6 +26,13 @@ DESTINO = RAIZ / "data" / "mapa_mx611.json"
 
 SENSIVEL = re.compile(r"passw|senha|secret|segredo|\bpin\b|credential|private.?key|community|comunidade", re.I)
 LIM_TEXTO = 160
+# Disparos que a tela pode executar: gasta papel? pede texto?
+DISPAROS = {"LBEEP": (False, False), 'RDYMSG DISPLAY="texto"': (False, True), "LPRINTMENUS": (True, False),
+            "LPRINTDIRECTORY": (True, False), "LPRINTPCLFONTS": (True, False), "LPRINTPSFONTS": (True, False),
+            'LRUNFILE DEVICE=rom FILENAME="Demo Page.demo"': (True, False),
+            'LRUNFILE DEVICE=rom FILENAME="PPDS Info.demo"': (True, False)}
+PJL_VALIDADOS = {"LPRINTMENUS", "LBEEP", 'RDYMSG DISPLAY="texto"', "LPRINTPCLFONTS", "LPRINTPSFONTS",
+                 'LRUNFILE DEVICE=rom FILENAME="Demo Page.demo"'}
 EWS_VALIDADOS = {"0.system.16384"}      # alterados e conferidos na bancada
 
 
@@ -325,7 +332,7 @@ def ler_pjl() -> list:
             risco="alto" if var in ("PASSWORD", "CPLOCK", "LRESET", "LDOWNLOADTARGET") else "baixo",
             leitura="confirmada"))
     itens += [item("PJL", c, n, "Ações", tipo="ação", acesso="escrita", risco=r, leitura="não se aplica",
-                   comando=f"@PJL {c}", escrita="validada" if c == "LPRINTMENUS" else "não testada")
+                   comando=f"@PJL {c}", escrita="não testada")
               for c, n, r in ACOES_PJL]
     for comando, nome, grupo, risco, obs in doc.PJL:
         consulta = grupo == "Consultas"
@@ -333,6 +340,11 @@ def ler_pjl() -> list:
                           acesso="leitura" if consulta else "escrita", risco=risco, comando=f"@PJL {comando}",
                           leitura="não testada" if consulta else "não se aplica",
                           escrita="não se aplica" if consulta else "não testada", dica=obs, fonte=doc.FONTE_PLI))
+    for i in itens:
+        if i["chave"] in DISPAROS:
+            i["disparo"] = dict(zip(("papel", "texto"), DISPAROS[i["chave"]]))
+        if i["chave"] in PJL_VALIDADOS:
+            i["escrita"] = "validada"
     return itens
 
 
@@ -436,6 +448,8 @@ def ler_painel() -> list:
              "fonte": doc.FONTE_7016}
     itens += [item("PAINEL", chave, nome, "Entradas especiais", risco=risco, passos=passos, **comum)
               for chave, nome, risco, passos in doc.ENTRADAS]
+    itens += [item("PAINEL", f"menu: {caminho}", nome, "Relatórios e guias do painel", passos=f"Menu > {caminho}", dica=obs, **comum)
+              for caminho, nome, obs in doc.RELATORIOS_PAINEL]
     for prefixo, grupo, lista in (("diag", "Menu de Diagnóstico (3+6)", doc.DIAGNOSTICO),
                                   ("config", "Menu de Configuração (2+6)", doc.CONFIGURACAO)):
         itens += [item("PAINEL", f"{prefixo}: {caminho}", nome, grupo, risco=risco, passos=caminho, **comum)

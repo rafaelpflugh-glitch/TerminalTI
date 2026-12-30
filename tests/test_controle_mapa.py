@@ -89,6 +89,44 @@ class TesteControle(unittest.TestCase):
         self.assertEqual(cm.montar_envio(atual, item, "0"), [("a", "1"), ("2.system.1", "0"), ("b", "2")])
         self.assertEqual(cm.montar_envio(atual, item, "1"), atual)
 
+    def test_disparos_liberados_sao_exatamente_estes(self):
+        self.assertEqual({i["chave"] for i in cm._mapa().values() if i.get("disparo")},
+                         {"LBEEP", 'RDYMSG DISPLAY="texto"', "LPRINTMENUS", "LPRINTDIRECTORY", "LPRINTPCLFONTS", "LPRINTPSFONTS",
+                          'LRUNFILE DEVICE=rom FILENAME="Demo Page.demo"', 'LRUNFILE DEVICE=rom FILENAME="PPDS Info.demo"'})
+
+    def test_disparo_recusado_nao_envia(self):
+        rdymsg = 'PJL:RDYMSG DISPLAY="texto"'
+        with mock.patch.object(cm, "enviar_pjl") as envio:
+            for item, texto in (("PJL:LFORMAT", ""), ("PJL:LRUNFILE", ""), ("PJL:INITIALIZE", ""), ("PJL:LPRINTDIAG1TEST", ""),
+                                (rdymsg, 'a"\r\n@PJL INITIALIZE'), (rdymsg, "x" * 33)):
+                with self.subTest(item=item), self.assertRaises(cm.ControleErro):
+                    cm.executar_disparo("x", item, texto)
+            self.serial = "OUTRA"
+            with self.assertRaisesRegex(cm.ControleErro, "bancada"):
+                cm.executar_disparo("x", "PJL:LBEEP")
+            envio.assert_not_called()
+
+    def test_demonstracao_usa_o_arquivo_da_rom(self):
+        with mock.patch.object(cm, "enviar_pjl") as envio, mock.patch.object(cm, "_paginas_impressas", return_value=1), \
+                mock.patch.object(cm, "snmp_get", side_effect=[self.serial, "10"]):
+            r = cm.executar_disparo("x", 'PJL:LRUNFILE DEVICE=rom FILENAME="Demo Page.demo"')
+        self.assertTrue(r["confirmado"])
+        self.assertEqual(envio.call_args.args[1], ['@PJL LRUNFILE DEVICE=rom FILENAME="Demo Page.demo"'])
+
+    def test_impressao_so_e_confirmada_pelo_contador(self):
+        for leituras, esperado in (([100, 100, 102, 104, 104, 104], True), ([100] * 6, False)):
+            fila = iter(leituras)
+            relogio = iter(range(0, 1000, 10))
+            with self.subTest(esperado=esperado), mock.patch.object(cm, "enviar_pjl"), \
+                    mock.patch.object(cm, "conferir_bancada"), \
+                    mock.patch.object(cm, "snmp_get", lambda *a, **k: str(next(fila, leituras[-1]))), \
+                    mock.patch.object(cm, "time", mock.Mock(sleep=lambda s: None, monotonic=lambda: next(relogio))), \
+                    mock.patch.object(cm, "CONTADOR_PARADO", 25):
+                r = cm.executar_disparo("x", "PJL:LPRINTMENUS")
+                self.assertEqual(r["confirmado"], esperado)
+                if esperado:
+                    self.assertIn("4 face", r["mensagem"])
+
     def test_agente_consulta_sem_executar(self):
         agente = TerminalTIAgent()
         r = agente.processar_comando("mapa apagar memória", "x")

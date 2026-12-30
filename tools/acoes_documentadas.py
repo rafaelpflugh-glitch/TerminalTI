@@ -17,7 +17,9 @@ _ARQ = 'DEVICE=flash FILENAME="nome.tipo"'
 
 # (comando, nome, grupo, risco, observação)
 PJL = [
-    ("LBEEP", "Emite três bipes", "Ações", "baixo", None),
+    ('LRUNFILE DEVICE=rom FILENAME="Demo Page.demo"', "Imprime a página de demonstração", "Ações", "baixo", "Arquivo gravado na ROM da MX611; o nome diferencia maiúsculas."),
+    ('LRUNFILE DEVICE=rom FILENAME="PPDS Info.demo"', "Imprime a página PPDS Info", "Ações", "baixo", "Arquivo gravado na ROM da MX611; o nome diferencia maiúsculas."),
+    ("LBEEP", "Emite um bipe", "Ações", "baixo", "O manual fala em três bipes; na bancada foi ouvido um."),
     ("ECHO texto", "Devolve o texto enviado, útil para testar a comunicação", "Consultas", "baixo", None),
     ("INQUIRE variável", "Lê o valor da variável no trabalho atual", "Consultas", "baixo", None),
     ("DINQUIRE variável", "Lê o valor padrão gravado da variável", "Consultas", "baixo", None),
@@ -52,6 +54,25 @@ PJL = [
     ("LPROGRAMCOFF", "Programação por arquivo COFF", "Firmware", "crítico", "Aparece só na tabela de suporte, sem sintaxe. Não enviar."),
     ("LWRITEOM", "Gravação em memória interna", "Firmware", "crítico", "Aparece só na tabela de suporte, sem sintaxe. Não enviar."),
     ("LENGINEPRT", "Função do motor de impressão", "Firmware", "alto", "Aparece só na tabela de suporte, sem sintaxe."),
+]
+
+# Relatórios e guias que saem pelo menu do painel.
+RELATORIOS_PAINEL = [
+    ("Relatórios > Imprimir demonstração > Pág. de demonstração", "Imprime a página de demonstração",
+     "Também sai por comando: LRUNFILE com Demo Page.demo."),
+    ("Relatórios > Imprimir demonstração > PPDS Info", "Imprime a página PPDS Info",
+     "Também deve sair por comando: LRUNFILE com PPDS Info.demo."),
+    ("Relatórios > Asset Report", "Imprime o relatório de ativo", None),
+    ("Relatórios > Device Statistics", "Imprime as estatísticas da impressora", None),
+    ("Relatórios > Network Setup Page", "Imprime a configuração de rede", None),
+    ("Relatórios > Shortcut List", "Imprime a lista de atalhos", None),
+    ("Relatórios > Fax Job Log", "Imprime o log de trabalhos de fax", None),
+    ("Relatórios > Fax Call Log", "Imprime o log de chamadas de fax", None),
+    ("Relatórios > Profiles List", "Imprime a lista de perfis", None),
+    ("Relatórios > Stapler Test", "Testa o grampeador; só com finalizador", None),
+    ("Ajuda > Print All Guides", "Imprime todos os guias de ajuda; gasta várias folhas", None),
+    ("Ajuda > Print Defects Guide", "Imprime o guia de defeitos de impressão", None),
+    ("Ajuda > Supplies Guide", "Imprime o guia de suprimentos", None),
 ]
 
 ENTRADAS = [

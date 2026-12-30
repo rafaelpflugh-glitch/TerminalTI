@@ -157,6 +157,65 @@ def _texto_opcao(item: Dict[str, Any], valor: str) -> str:
     return next((o["texto"] for o in item.get("opcoes", []) if o["valor"] == valor and o.get("texto")), valor)
 
 
+# ------------------------------------------------------------------ Disparo
+
+OID_CONTADOR = "1.3.6.1.2.1.43.10.2.1.4.1.1"
+OID_VISOR = "1.3.6.1.2.1.43.16.5.1.2.1.1"
+ESPERA_IMPRESSAO = 45                                # segundos até desistir de ver o contador subir
+CONTADOR_PARADO = 8                                  # segundos sem subir para dar a impressão por concluída
+
+
+def _paginas_impressas(ip: str, antes: int) -> int:
+    """Faces que o contador somou, esperando ele começar a subir e depois parar."""
+    atual, limite = antes, time.monotonic() + ESPERA_IMPRESSAO
+    while time.monotonic() < limite:
+        time.sleep(2)
+        try:
+            novo = int(snmp_get(ip, OID_CONTADOR))
+        except Exception:                            # uma leitura perdida não encerra a espera
+            continue
+        if novo != atual:
+            atual, limite = novo, time.monotonic() + CONTADOR_PARADO
+    return atual - antes
+
+
+def executar_disparo(ip: str, item_id: str, texto: Any = "") -> Dict[str, Any]:
+    item = obter_item(item_id)
+    disparo = item.get("disparo")
+    if not disparo or item["canal"] != "PJL" or item["risco"] != "baixo":
+        raise ControleErro("Este disparo não está liberado.")
+    comando = item["comando"]
+    if disparo["texto"]:
+        texto = "".join(c for c in unicodedata.normalize("NFD", str(texto)) if not unicodedata.combining(c)).strip()
+        if len(texto) > 32 or not re.fullmatch(r'[ !#-~]*', texto):
+            raise ControleErro("Use até 32 caracteres, sem aspas nem símbolos especiais.")
+        comando = comando.replace('"texto"', f'"{texto}"')
+
+    with _TRAVA:
+        conferir_bancada(ip)
+        antes = int(snmp_get(ip, OID_CONTADOR)) if disparo["papel"] else 0
+        registro = {"quando": datetime.now().isoformat(timespec="seconds"), "ip": ip, "id": item_id, "comando": comando}
+        _registrar({**registro, "etapa": "antes do envio"})
+        enviar_pjl(ip, [comando], encapsular_job=False)
+        if disparo["papel"]:
+            faces = _paginas_impressas(ip, antes)
+            confirmado = faces > 0
+            mensagem = f"Impresso: o contador subiu {faces} face(s)." if confirmado else \
+                "Comando enviado, mas o contador não subiu. Confira a impressora antes de repetir."
+        elif disparo["texto"]:
+            for _ in range(5):                       # logo após o envio o visor mostra "Ocupada"
+                time.sleep(2)
+                visor = snmp_get(ip, OID_VISOR).rstrip(" .")
+                if visor == texto.rstrip(" .") or not texto and visor != "Ocupada":
+                    break
+            confirmado = visor == texto.rstrip(" .") if texto else None
+            mensagem = f"A impressora informa no visor: {visor}"
+        else:
+            confirmado, mensagem = None, "Comando enviado. A impressora não informa se tocou."
+        _registrar({**registro, "etapa": "concluído", "confirmado": confirmado, "resultado": mensagem})
+    return {"ok": True, "confirmado": confirmado, "mensagem": mensagem}
+
+
 # ------------------------------------------------------------------ Alteração
 
 @lru_cache(maxsize=1)

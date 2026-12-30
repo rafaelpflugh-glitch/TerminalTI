@@ -130,6 +130,48 @@
     return caixa;
   }
 
+  /* Executar > confirmar > resultado conferido pelo servidor. */
+  function controlesDisparo(i) {
+    const caixa = document.createElement("div");
+    caixa.className = "mapa-controle";
+    const saida = document.createElement("div");
+    saida.className = "mapa-valor";
+    saida.setAttribute("role", "status");
+    const acoes = document.createElement("div");
+    acoes.className = "mapa-acoes";
+    const texto = document.createElement("input");
+    Object.assign(texto, { type: "text", maxLength: 32, className: "input", placeholder: "Vazio volta ao normal" });
+    texto.setAttribute("aria-label", "Mensagem do visor");
+
+    function inicio() {
+      texto.disabled = false;
+      acoes.replaceChildren(...(i.disparo.texto ? [texto] : []), botao("Executar", confirmar));
+    }
+
+    function confirmar() {
+      const ip = currentIp();
+      saida.textContent = `${i.nome} em ${ip}?${i.disparo.papel ? " Gasta papel." : ""}`;
+      const sim = botao("Confirmar", () => enviar(ip));
+      acoes.replaceChildren(sim, botao("Cancelar", () => { saida.textContent = ""; inicio(); }));
+      sim.focus();
+    }
+
+    async function enviar(ip) {
+      acoes.querySelectorAll("button").forEach((b) => { b.disabled = true; });
+      saida.textContent = i.disparo.papel ? "Enviado. Acompanhando o contador de páginas..." : "Enviando...";
+      try {
+        saida.textContent = (await api("/api/mapa/executar", { id: i.id, ip, texto: texto.value })).mensagem;
+      } catch (erro) {
+        saida.textContent = erro.message;
+      }
+      inicio();
+    }
+
+    inicio();
+    caixa.append(saida, acoes);
+    return caixa;
+  }
+
   const podeLer = (i) => !i.sensivel && !["ação", "senha", "arquivo"].includes(i.tipo) && i.canal !== "PAINEL"
     && !(i.canal === "PJL" && i.tipo === "consulta" && !i.chave.startsWith("INFO "));
 
@@ -152,6 +194,7 @@
     });
     td.appendChild(dl);
     if (podeLer(i)) td.appendChild(controles(i));
+    if (i.disparo) td.appendChild(controlesDisparo(i));
     linha.appendChild(td);
     tr.after(linha);
   }

@@ -32,7 +32,7 @@ from core.agent import (
     testar_chave_gemini,
 )
 from core.backup_exporter import exportar_backup_estruturado, importar_ucf_seguro
-from core.controle_mapa import ControleErro, alterar_item, ler_item
+from core.controle_mapa import ControleErro, alterar_item, executar_disparo, ler_item
 from core.catalog import (
     ICONES_HOME_CAMPOS,
     MODO_SCANNER_OPCOES,
@@ -430,11 +430,13 @@ def _dispatch_api(path: str, body: Dict[str, Any], ip_inicial: str) -> Dict[str,
         return {"ok": True, "portas": portas, "resumo": "\n".join(f"{k}: {v}" for k, v in portas.items())}
 
     # Mapa: leitura de um item e alteração conferida (somente bancada)
-    if path in ("/api/mapa/ler", "/api/mapa/alterar"):
+    if path in ("/api/mapa/ler", "/api/mapa/alterar", "/api/mapa/executar"):
         item_id = str(body.get("id") or "")
         try:
             if path == "/api/mapa/ler":
                 return ler_item(ip, item_id, community)
+            if path == "/api/mapa/executar":
+                return executar_disparo(ip, item_id, body.get("texto", ""))
             return alterar_item(ip, item_id, body.get("valor", ""), body.get("valor_lido", ""))
         except ControleErro as erro:
             return {"ok": False, "erro": str(erro)}
