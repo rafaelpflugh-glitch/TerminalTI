@@ -29,6 +29,7 @@ import os
 from pathlib import Path
 import random
 import re
+import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
 import unicodedata
@@ -262,8 +263,8 @@ def _texto_ajuda() -> str:
         "• Rede & Auditoria     : 'varrer rede', 'testar portas', 'variáveis pjl jam', 'limpar avisos'\n"
         "\n🟠 OPERAÇÕES CRÍTICAS CONTROLADAS (pré-checagem + alerta + confirmação com PIN):\n"
         "• Padrões de Fábrica   : 'restaurar padrões de fábrica' (ou '... rede' / '... apps')\n"
-        "• Limpar NVRAM         : 'apagar nvram'\n"
-        "• Wipe Fora de Serviço : 'wipe fora de serviço'\n"
+        "• Apagar memória       : 'apagar nvram'\n"
+        "• Wipe Fora de Serviço : 'wipe fora de serviço' (não apaga o disco)\n"
         "• IP Estático          : 'mudar ip estático para 192.168.14.200 mascara 255.255.255.0 gateway 192.168.14.254'\n"
         "• Firmware (.fls)      : 'atualizar firmware \"C:\\caminho\\arquivo.fls\"'\n"
         "• Confirmar / Cancelar : 'CONFIRMAR <PIN>' ou 'CANCELAR'\n"
@@ -277,6 +278,7 @@ class TerminalTIAgent:
     def __init__(self):
         self.config = carregar_config_agente()
         self.acao_pendente: Optional[PendingCriticalAction] = None
+        self._trava_pin = threading.Lock()
 
     def recarregar_config(self) -> Dict[str, Any]:
         self.config = carregar_config_agente()
@@ -414,7 +416,15 @@ class TerminalTIAgent:
             )
 
         # Consome a pendência antes de executar (uso único — evita dupla execução!)
-        self.acao_pendente = None
+        with self._trava_pin:
+            if self.acao_pendente is not pending:
+                return AgentResponse(
+                    ok=False,
+                    motor="CONFIRMACAO-CRITICA",
+                    acao="sem_pendencia",
+                    mensagem="Este pedido já foi executado, cancelado ou substituído por outro.",
+                )
+            self.acao_pendente = None
         func = CRITICAL_TOOL_REGISTRY[pending.tool]
         try:
             res = func(**pending.kwargs)
@@ -445,41 +455,52 @@ class TerminalTIAgent:
         """
         norm = _normalizar(texto_original)
 
-        # 1. Wipe / Fora de Serviço
-        if any(k in norm for k in ("wipe", "fora de servico", "formatar disco", "apagar tudo")):
+        # 1. Apagar fora de serviço (só a memória; o disco não é apagado)
+        if re.search(r"\b(formatar|apagar|limpar)( o)? (disco|hd)\b", norm):
+            return AgentResponse(
+                ok=False,
+                motor="LOCAL-OFFLINE",
+                acao="nao_disponivel",
+                mensagem=(
+                    "O Terminal TI não apaga o disco da impressora. Nada foi enviado.\n"
+                    "Use a página da impressora: Configurações > Restaurar padrões de fábrica > Apag disc ríg. Pode levar horas."
+                ),
+            )
+        if any(k in norm for k in ("wipe", "fora de servico", "apagar tudo")):
             return self._preparar_confirmacao_critica(
                 tool="critico_wipe_fora_de_servico",
-                kwargs={"ip": ip},
-                titulo="Wipe Fora de Serviço (Memória Volátil + NVRAM + Disco)",
+                kwargs={"ip": ip, "community": community},
+                titulo="Apagar fora de serviço (só a memória)",
                 ip=ip,
-                resumo_parametros="Endpoint oficial /memwipe.html",
+                resumo_parametros="Apaga a memória. O disco NÃO é apagado.",
                 riscos=[
-                    "APAGA IRREVERSIVELMENTE todas as configurações, atalhos, certificados, senhas e trabalhos salvos.",
-                    "A impressora perderá configurações de rede personalizadas e reiniciará no assistente inicial de fábrica.",
-                    "NÃO desligue a energia durante o procedimento de limpeza.",
+                    "Apaga definições, apps (inclusive NDD) e trabalhos. Não há como desfazer.",
+                    "Pode apagar também o IP fixo e a senha de administrador.",
+                    "Os dados do disco rígido continuam na impressora.",
+                    "Não desligue a energia durante o processo.",
                 ],
                 community=community,
             )
 
-        # 2. Apagar Memória NVRAM
+        # 2. Apagar memória da impressora
         if "nvram" in norm or "apagar memoria" in norm or "limpar memoria" in norm:
             return self._preparar_confirmacao_critica(
                 tool="critico_apagar_nvram",
-                kwargs={"ip": ip},
-                titulo="Limpeza de Memória NVRAM",
+                kwargs={"ip": ip, "community": community},
+                titulo="Apagar memória da impressora",
                 ip=ip,
-                resumo_parametros="Endpoint oficial /erase_printer_memory.html",
+                resumo_parametros="Volta ao padrão de fábrica",
                 riscos=[
-                    "Apaga configurações salvas na memória não volátil da impressora.",
-                    "A impressora será reiniciada automaticamente e poderá perder ajustes de bandeja/tela inicial.",
-                    "Recomendado exportar backup settingfile.ucf antes de prosseguir.",
+                    "Apaga definições, apps (inclusive NDD) e trabalhos. Não há como desfazer.",
+                    "Pode apagar também o IP fixo.",
+                    "Exporte um backup antes.",
                 ],
                 community=community,
             )
 
         # 3. Restaurar Padrões de Fábrica
         if any(k in norm for k in ("padrao de fabrica", "padroes de fabrica", "factory reset", "reset de fabrica", "restaurar fabrica")):
-            if any(k in norm for k in ("rede", "network", "ip")):
+            if re.search(r"\b(rede|network|ip)\b", norm):
                 escopo = "network"
                 escopo_desc = "network (Apenas configurações de Rede/TCP-IP)"
                 riscos = [
@@ -487,12 +508,12 @@ class TerminalTIAgent:
                     "A impressora VAI PERDER O IP ESTÁTICO ATUAL e ficará inacessível neste IP até descobrir o novo IP.",
                     "Se estiver acessando remotamente, você perderá a conexão com a máquina imediatamente.",
                 ]
-            elif any(k in norm for k in ("app", "les", "esf", "soluc")):
+            elif re.search(r"\b(apps?|les|esf|embarcad\w*|aplicativ\w*|soluc\w*)\b", norm):
                 escopo = "les"
                 escopo_desc = "les (Aplicativos embarcados eSF / Soluções)"
                 riscos = [
-                    "Restaura todos os aplicativos eSF (Scan to Network, atalhos e soluções) ao padrão.",
-                    "Configurações de rede e IP são mantidas, mas integrações eSF precisarão ser reconfiguradas.",
+                    "REMOVE todos os apps que não vieram de fábrica, inclusive os embarcados NDD.",
+                    "Os apps de fábrica voltam à configuração original. NDD e licença terão de ser instalados de novo.",
                 ]
             else:
                 escopo = "base"
@@ -504,7 +525,7 @@ class TerminalTIAgent:
 
             return self._preparar_confirmacao_critica(
                 tool="critico_restaurar_fabrica",
-                kwargs={"ip": ip, "escopo": escopo},
+                kwargs={"ip": ip, "escopo": escopo, "community": community},
                 titulo=f"Restaurar Padrões de Fábrica ({escopo})",
                 ip=ip,
                 resumo_parametros=f"Escopo: {escopo_desc}",

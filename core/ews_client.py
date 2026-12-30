@@ -641,40 +641,74 @@ class LexmarkEWSClient:
             except Exception as erro:
                 raise EWSClientError(f"Erro no envio HTTP de firmware: {erro}") from erro
 
-    def restaurar_padroes_fabrica(self, escopo: str = "base") -> Dict[str, str]:
+    def _enviar_reset(self, pagina: str, dados: Dict[str, str]) -> Dict[str, str]:
         """
-        Restaura padrões de fábrica via EWS:
-        escopo: 'base' (Definições da impressora), 'network' (Rede), 'les' (Apps)
+        Abre a página, confere se o formulário é o esperado e envia `dados` uma única vez.
+        A impressora pode reiniciar sem responder: nesse caso status_code volta "sem resposta".
         """
-        url = self._url("/cgi-bin/dynamic/printer/config/secure/restore_factory_settings.html")
+        caminho = f"/cgi-bin/dynamic/printer/config/secure/{pagina}"
         try:
-            resp = self.session.post(url, data={"option": escopo}, timeout=self.timeout)
-            resp.raise_for_status()
-            return {"url": url, "status_code": str(resp.status_code), "escopo": escopo}
+            resp = self._get_com_auth(caminho)
+        except EWSClientError:
+            raise
         except Exception as erro:
-            raise EWSClientError(f"Falha ao restaurar padrões ({escopo}): {erro}") from erro
+            raise EWSClientError(f"Não foi possível abrir {pagina}. Nada foi enviado: {erro}") from erro
+
+        html = self._decodificar(resp)
+        parser = _EWSHTMLFormParser()
+        parser.feed(html)
+        faltando = [n for n in dados if n not in parser.mapa_valores]
+        opcao = dados.get("option")
+        if opcao and not re.search(rf'<option\b[^>]*value="{re.escape(opcao)}"', html, re.IGNORECASE):
+            faltando.append(f"option={opcao}")
+        if not parser.form_found or faltando or parser.method != "POST":
+            raise EWSClientError(
+                f"O formulário de {pagina} desta impressora é diferente do conhecido. Nada foi enviado."
+            )
+
+        url = urljoin(resp.url, parser.action or caminho)
+        saida = {"url": url, "status_code": "sem resposta"}
+        try:
+            r = self.session.post(url, data=dados, timeout=self.timeout)
+        except requests.exceptions.ConnectTimeout as erro:
+            raise EWSClientError("A impressora não aceitou a conexão. O reset não foi enviado.") from erro
+        except (requests.exceptions.ConnectionError, requests.exceptions.Timeout):
+            return saida
+        if self._eh_tela_login(self._decodificar(r), r):
+            raise EWSClientError("A impressora pediu login e recusou o reset.")
+        if r.status_code >= 400:
+            raise EWSClientError(f"A impressora recusou o reset (HTTP {r.status_code}).")
+        saida["status_code"] = str(r.status_code)
+        return saida
+
+    def restaurar_padroes_fabrica(self, escopo: str = "base") -> Dict[str, str]:
+        """escopo: 'base' (definições da impressora), 'network' (rede) ou 'les' (apps)."""
+        return {**self._enviar_reset("restore_factory_settings.html", {"option": escopo}), "escopo": escopo}
 
     def apagar_memoria_nvram(self) -> Dict[str, str]:
-        """
-        Aciona limpeza de memória da impressora (/cgi-bin/dynamic/printer/config/secure/erase_printer_memory.html).
-        """
-        url = self._url("/cgi-bin/dynamic/printer/config/secure/erase_printer_memory.html")
-        try:
-            resp = self.session.post(url, data={"confirm": "confirm"}, timeout=self.timeout)
-            resp.raise_for_status()
-            return {"url": url, "status_code": str(resp.status_code)}
-        except Exception as erro:
-            raise EWSClientError(f"Falha ao acionar limpeza de memória: {erro}") from erro
+        """Apaga a memória da impressora: definições, apps e trabalhos."""
+        return self._enviar_reset("erase_printer_memory.html", {"confirm": "confirm"})
 
     def apagar_fora_de_servico_wipe(self) -> Dict[str, str]:
         """
-        Aciona o 'Apagar fora de serviço' (/cgi-bin/dynamic/printer/config/secure/memwipe.html):
-        limpa memória volátil e não volátil (NVRAM completa) e reinicia no assistente de fábrica.
+        Apagar fora de serviço, só a memória. O disco (option_pdw) fica de fora de
+        propósito: vem marcado na página e leva de 4 a 16 horas.
         """
-        url = self._url("/cgi-bin/dynamic/printer/config/secure/memwipe.html")
-        try:
-            resp = self.session.post(url, data={"confirm": "confirm"}, timeout=self.timeout)
-            resp.raise_for_status()
-            return {"url": url, "status_code": str(resp.status_code)}
-        except Exception as erro:
-            raise EWSClientError(f"Falha ao acionar Wipe Fora de Serviço: {erro}") from erro
+        return self._enviar_reset(
+            "memwipe.html", {"option_css": "ENABLED", "option_pdw_type": "SINGLE", "confirm": "confirm"}
+        )
+
+    def ler_contador_manutencao(self) -> Dict[str, object]:
+        """Páginas desde o último reset do contador de manutenção (só leitura, cerca de 10 s)."""
+        texto = self._decodificar(self._get_com_auth("/cgi-bin/sysdebugdata"))
+        valor = re.search(r"NVMAINTCT=(\d+)", texto)
+        serial = re.search(r"Printer Serial Number:\s*(\S+)", texto)
+        if not valor or not serial:
+            raise EWSClientError("Esta impressora não informa o contador de manutenção pela rede.")
+        return {"valor": int(valor.group(1)), "serial": serial.group(1)}
+
+    def ler_data_apagamento(self) -> str:
+        """Data do último apagamento da memória, mostrada na página memwipe.html."""
+        html = self._decodificar(self._get_com_auth("/cgi-bin/dynamic/printer/config/secure/memwipe.html"))
+        datas = re.findall(r"<TD WIDTH=250>.*?</TD>\s*<TD>(.*?)</TD>", html, re.IGNORECASE | re.DOTALL)
+        return datas[0].strip() if datas else ""

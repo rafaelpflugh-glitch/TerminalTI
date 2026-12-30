@@ -1050,46 +1050,93 @@ def validar_pre_voo_firmware(caminho_fls: str) -> Dict[str, Any]:
     }
 
 
-def critico_restaurar_fabrica(ip: str, escopo: str = "base") -> Dict[str, Any]:
+OID_UPTIME = "1.3.6.1.2.1.1.3.0"
+OID_SERIAL = "1.3.6.1.2.1.43.5.1.1.17.1"
+ESPERA_QUEDA = 60.0  # tempo para a impressora começar a reiniciar
+ESPERA_VOLTA = 240.0  # tempo para ela voltar a responder
+
+
+def _uptime(ip: str, community: str) -> Optional[int]:
+    # snmp_get devolve "0h 21m (128721 ticks)"
+    ticks = re.search(r"\((\d+) ticks\)", _snmp_seguro(ip, OID_UPTIME, community))
+    return int(ticks.group(1)) if ticks else None
+
+
+def _acompanhar_reinicio(ip: str, community: str, antes: Optional[int], serial: str) -> str:
+    """Devolve 'reiniciou', 'sumiu', 'outra', 'sem_reinicio' ou 'sem_snmp'."""
+    if antes is None:
+        return "sem_snmp"
+    inicio = time.monotonic()
+    falhas = 0
+    while time.monotonic() - inicio < (ESPERA_VOLTA if falhas >= 3 else ESPERA_QUEDA):
+        time.sleep(3)
+        agora = _uptime(ip, community)
+        if agora is None:
+            falhas += 1
+        elif agora < antes:
+            return "reiniciou" if _snmp_seguro(ip, OID_SERIAL, community) == serial else "outra"
+        elif falhas < 3:
+            falhas = 0
+    return "sumiu" if falhas >= 3 and _uptime(ip, community) is None else "sem_reinicio"
+
+
+def _executar_reset(ip: str, community: str, nome: str, enviar: Any, ler_marca: Any = None) -> Dict[str, Any]:
+    """Envia uma vez, acompanha o reinício e só diz 'confirmado' quando a impressora mostra isso."""
+    antes = _uptime(ip, community)
+    serial = _snmp_seguro(ip, OID_SERIAL, community)
+    marca = ler_marca() if ler_marca else None
+    http = enviar()["status_code"]
+    estado = _acompanhar_reinicio(ip, community, antes, serial)
+
+    confirmado = None
+    if marca is not None and estado in ("reiniciou", "sem_reinicio"):
+        try:
+            nova = ler_marca()
+        except Exception:
+            nova = ""
+        if nova and nova != marca:
+            confirmado = True
+    if confirmado:
+        titulo = f"{nome}: confirmado em {ip}. A impressora registrou o apagamento em {nova}."
+    else:
+        titulo = {
+            "reiniciou": f"{nome}: enviado, e a impressora {ip} reiniciou. Confira o resultado nela.",
+            "sumiu": f"{nome}: enviado, e a impressora parou de responder em {ip}. "
+                     "Ela pode ainda estar trabalhando ou ter mudado de IP: veja o visor ou use o botão Rede.",
+            "outra": f"{nome}: enviado, mas outro equipamento responde agora em {ip}. Procure a impressora pelo botão Rede.",
+            "sem_reinicio": f"{nome}: enviado, mas NÃO confirmado. A impressora {ip} não reiniciou. Confira nela.",
+            "sem_snmp": f"{nome}: enviado, mas NÃO confirmado. Não foi possível acompanhar {ip} por SNMP. Confira nela.",
+        }[estado]
+    return {
+        "ok": estado != "sem_reinicio" or bool(confirmado),
+        "ip": ip,
+        "confirmado": confirmado,
+        "estado": estado,
+        "resumo": f"{titulo}\n• Resposta ao envio: {http if http == 'sem resposta' else 'HTTP ' + http}",
+    }
+
+
+def critico_restaurar_fabrica(ip: str, escopo: str = "base", community: str = "public") -> Dict[str, Any]:
     ip = _validar_ip(ip)
-    if escopo not in ("base", "network", "les"):
+    nomes = {"base": "Restaurar definições da impressora", "network": "Restaurar definições de rede", "les": "Restaurar apps"}
+    if escopo not in nomes:
         raise ValueError(f"Escopo inválido: '{escopo}'. Use 'base', 'network' ou 'les'.")
-    res = LexmarkEWSClient(ip, timeout=15.0).restaurar_padroes_fabrica(escopo=escopo)
-    return {
-        "ok": True,
-        "ip": ip,
-        "escopo": escopo,
-        "resumo": (
-            f"✅ Restauração de Padrões de Fábrica (escopo='{escopo}') enviada para {ip} (HTTP {res.get('status_code')}).\n"
-            "• A impressora pode reiniciar automaticamente para concluir a operação."
-        ),
-    }
+    ews = LexmarkEWSClient(ip, timeout=15.0)
+    return _executar_reset(ip, community, nomes[escopo], lambda: ews.restaurar_padroes_fabrica(escopo=escopo))
 
 
-def critico_apagar_nvram(ip: str) -> Dict[str, Any]:
+def critico_apagar_nvram(ip: str, community: str = "public") -> Dict[str, Any]:
     ip = _validar_ip(ip)
-    res = LexmarkEWSClient(ip, timeout=15.0).apagar_memoria_nvram()
-    return {
-        "ok": True,
-        "ip": ip,
-        "resumo": (
-            f"✅ Limpeza de Memória NVRAM acionada em {ip} (HTTP {res.get('status_code')}).\n"
-            "• Aguarde a controladora concluir a limpeza e reiniciar."
-        ),
-    }
+    ews = LexmarkEWSClient(ip, timeout=15.0)
+    return _executar_reset(ip, community, "Apagar memória da impressora", ews.apagar_memoria_nvram)
 
 
-def critico_wipe_fora_de_servico(ip: str) -> Dict[str, Any]:
+def critico_wipe_fora_de_servico(ip: str, community: str = "public") -> Dict[str, Any]:
     ip = _validar_ip(ip)
-    res = LexmarkEWSClient(ip, timeout=20.0).apagar_fora_de_servico_wipe()
-    return {
-        "ok": True,
-        "ip": ip,
-        "resumo": (
-            f"✅ Wipe Fora de Serviço acionado em {ip} (HTTP {res.get('status_code')}).\n"
-            "• A impressora apagará todos os dados/configurações e reiniciará no assistente inicial."
-        ),
-    }
+    ews = LexmarkEWSClient(ip, timeout=20.0)
+    return _executar_reset(
+        ip, community, "Apagar fora de serviço", ews.apagar_fora_de_servico_wipe, ews.ler_data_apagamento
+    )
 
 
 def critico_mudar_ip_estatico(ip: str, novo_ip: str, mascara: str, gateway: str) -> Dict[str, Any]:

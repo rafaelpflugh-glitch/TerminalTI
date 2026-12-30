@@ -12,6 +12,7 @@ nativa via Microsoft Edge / Google Chrome (--app), sem barra de navegador.
 from __future__ import annotations
 
 import base64
+from contextlib import nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import mimetypes
@@ -446,6 +447,12 @@ def _dispatch_api(path: str, body: Dict[str, Any], ip_inicial: str) -> Dict[str,
         txt = LexmarkEWSClient(ip).ler_pagina_texto(ep)
         return {"ok": True, "endpoint": ep, "resumo": txt[:12000]}
 
+    if path == "/api/contador/manutencao":
+        try:
+            return {"ok": True, "ip": ip, **LexmarkEWSClient(ip, timeout=60).ler_contador_manutencao()}
+        except Exception as erro:
+            return {"ok": False, "erro": f"Não foi possível ler o contador em {ip}: {erro}"}
+
     if path == "/api/engineering/ports":
         portas = escanear_portas_impressora(ip)
         return {"ok": True, "portas": portas, "resumo": "\n".join(f"{k}: {v}" for k, v in portas.items())}
@@ -465,7 +472,9 @@ def _dispatch_api(path: str, body: Dict[str, Any], ip_inicial: str) -> Dict[str,
     # 13. Agente TI (inclui confirmação crítica com PIN!)
     if path == "/api/agent/command":
         cmd = str(body.get("comando") or "").strip()
-        with _AGENTE_LOCK:
+        # O reset confirmado acompanha o reinício por minutos: não pode travar os outros comandos.
+        # O uso único do PIN é garantido dentro do agente.
+        with nullcontext() if cmd.upper().startswith("CONFIRMAR ") else _AGENTE_LOCK:
             resp = _AGENTE_SINGLETON.processar_comando(cmd, ip_padrao=ip, community=community)
         return _resposta_agente(resp)
 

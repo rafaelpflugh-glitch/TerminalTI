@@ -583,9 +583,11 @@ document.addEventListener("DOMContentLoaded", () => {
     const pend = state.pendingPin;
     closeModal("modal-pin");
     state.pendingPin = null;
+    const critico = pend.tool.startsWith("critico_");
+    if (critico) $("eng-output").textContent = `${pend.titulo} em ${pend.ip}: executando. Um reset pode levar alguns minutos.`;
     const res = await sendAgentCommand(`CONFIRMAR ${pin}`, false);
     toast(res.mensagem.split("\n")[0], !res.ok);
-    if (pend.tool === "critico_enviar_pjl") $("eng-output").textContent = res.mensagem;
+    if (critico) $("eng-output").textContent = res.mensagem;
     if (pend.tool === "configurar_painel_geral" && res.ok) {
       window.open(`http://${pend.ip}/cgi-bin/dynamic/printer/config/remote_oppanel.html`, "_blank");
     }
@@ -777,6 +779,69 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   document.querySelectorAll(".crit-btn").forEach((b) => {
     b.addEventListener("click", () => sendAgentCommand(b.dataset.cmd, false));
+  });
+  // Resets que só existem no painel: no menu 2 + 6 a impressora fica fora da rede.
+  const RESETS_PAINEL = {
+    manutencao: {
+      titulo: "Zerar contador de manutenção",
+      menu: ["Toque em Redefinir contador de manutenção e confirme."],
+      fim: "Espere ela ligar e toque em Conferir contador.",
+    },
+    adf: {
+      titulo: "Zerar contador do kit do ADF",
+      menu: ["Toque em Redef. contador kit de manut. ADF.", "Toque em Definir rolo separador e escolher contador conj."],
+      fim: "Pronto. A impressora não informa este contador pela rede, então não há conferência aqui.",
+    },
+  };
+  const lerContador = () => api("/api/contador/manutencao");
+  let contadorAntes = null;
+
+  async function abrirResetPainel(tipo) {
+    const r = RESETS_PAINEL[tipo];
+    contadorAntes = null;
+    $("painel-titulo").textContent = r.titulo;
+    $("painel-passos").replaceChildren(...[
+      "Desligue a impressora.",
+      "Segure 2 e 6 no teclado e ligue. Solte quando a tela inicial aparecer.",
+      ...r.menu,
+      "Desligue e ligue normalmente.",
+      r.fim,
+    ].map((t) => Object.assign(document.createElement("li"), { textContent: t })));
+    const comLeitura = tipo === "manutencao";
+    $("btn-painel-conferir").hidden = !comLeitura;
+    $("painel-saida").hidden = !comLeitura;
+    openModal("modal-painel");
+    if (!comLeitura) return;
+    $("btn-painel-conferir").disabled = true;
+    $("painel-saida").textContent = "Lendo o contador antes do reset. Não desligue ainda...";
+    try {
+      contadorAntes = await lerContador();
+      $("painel-saida").textContent = `Contador agora: ${contadorAntes.valor} páginas. Pode começar.`;
+    } catch (erro) {
+      $("painel-saida").textContent = `${erro.message}\nSem o valor de antes, a conferência só mostra o contador atual.`;
+    } finally {
+      $("btn-painel-conferir").disabled = false;
+    }
+  }
+
+  document.querySelectorAll(".painel-btn").forEach((b) => b.addEventListener("click", () => abrirResetPainel(b.dataset.reset)));
+  $("btn-painel-conferir").addEventListener("click", async () => {
+    $("btn-painel-conferir").disabled = true;
+    $("painel-saida").textContent = "Lendo o contador...";
+    try {
+      const agora = await lerContador();
+      const antes = contadorAntes;
+      let texto = `Contador agora: ${agora.valor} páginas.`;
+      if (antes && antes.serial !== agora.serial) texto = `Outra impressora respondeu neste IP (serial ${agora.serial}). Confira o IP.`;
+      else if (antes && agora.valor < antes.valor) texto = `Confirmado: o contador foi de ${antes.valor} para ${agora.valor}.`;
+      else if (antes) texto += ` Não foi zerado (antes: ${antes.valor}).`;
+      $("painel-saida").textContent = texto;
+      addLog(`Contador de manutenção em ${agora.ip}: ${texto}`);
+    } catch (erro) {
+      $("painel-saida").textContent = `${erro.message}\nSe ela ainda está ligando, espere e tente de novo.`;
+    } finally {
+      $("btn-painel-conferir").disabled = false;
+    }
   });
   $("btn-crit-fw").addEventListener("click", async () => {
     const file = $("file-fw").files[0];

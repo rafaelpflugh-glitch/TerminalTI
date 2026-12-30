@@ -1440,7 +1440,7 @@ class TerminalTIApp:
             "2. Restaurar Definições de Rede (Zera TCP/IP para DHCP) [network]": "network",
             "3. Restaurar Apps e Soluções Incorporadas (eSF) [les]": "les",
             "4. Apagar Memória da Impressora (Limpa Definições + Apps + Trabalhos)": "erase_memory",
-            "5. Wipe Completo 'Fora de Serviço' (Zera Volátil + NVRAM e volta ao Assistente Inicial)": "memwipe",
+            "5. Apagar Fora de Serviço (só a memória; não apaga o disco)": "memwipe",
         }
 
         tk.Label(

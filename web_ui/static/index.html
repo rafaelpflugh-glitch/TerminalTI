@@ -639,10 +639,16 @@ Operações críticas (firmware, wipe, NVRAM, fábrica, IP estático) sempre exi
           </div>
 
           <div class="btn-row">
-            <button class="btn btn-danger-outline crit-btn" data-cmd="restaurar padroes de fabrica">Padrões de Fábrica (Base)</button>
-            <button class="btn btn-danger-outline crit-btn" data-cmd="restaurar padroes de fabrica rede">Reset de Rede</button>
-            <button class="btn btn-danger-outline crit-btn" data-cmd="apagar nvram">Apagar NVRAM</button>
-            <button class="btn btn-danger-outline crit-btn" data-cmd="wipe fora de servico">Wipe Fora de Serviço</button>
+            <button class="btn btn-danger-outline crit-btn" data-cmd="restaurar padroes de fabrica">Restaurar definições</button>
+            <button class="btn btn-danger-outline crit-btn" data-cmd="restaurar padroes de fabrica rede">Restaurar rede</button>
+            <button class="btn btn-danger-outline crit-btn" data-cmd="restaurar padroes de fabrica dos apps">Restaurar apps</button>
+            <button class="btn btn-danger-outline crit-btn" data-cmd="apagar nvram">Apagar memória</button>
+            <button class="btn btn-danger-outline crit-btn" data-cmd="wipe fora de servico">Apagar fora de serviço</button>
+          </div>
+          <div class="card-desc" style="margin:14px 0 8px;">Só no painel da impressora (MX610 e MX611), com passo a passo:</div>
+          <div class="btn-row">
+            <button class="btn painel-btn" data-reset="manutencao">Zerar contador de manutenção</button>
+            <button class="btn painel-btn" data-reset="adf">Zerar contador do kit do ADF</button>
           </div>
         </div>
       </section>
@@ -771,6 +777,20 @@ Operações críticas (firmware, wipe, NVRAM, fábrica, IP estático) sempre exi
   </div>
 
   <!-- ==================== MODAL: CONFIRMAÇÃO CRÍTICA COM PIN ==================== -->
+  <div class="modal-backdrop" id="modal-painel">
+    <div class="modal" style="max-width:560px;">
+      <div class="modal-header">
+        <h3 class="modal-title" id="painel-titulo"></h3>
+      </div>
+      <ol id="painel-passos" style="margin:0 0 14px 18px; padding:0; font-size:13px; line-height:1.7;"></ol>
+      <div class="code-output" id="painel-saida" role="status"></div>
+      <div class="modal-footer">
+        <button class="btn" data-close="modal-painel">Fechar</button>
+        <button class="btn btn-primary" id="btn-painel-conferir">Conferir contador</button>
+      </div>
+    </div>
+  </div>
+
   <div class="modal-backdrop" id="modal-pin">
     <div class="modal" style="max-width:560px; border-color:var(--danger-border);">
       <div class="modal-header">
