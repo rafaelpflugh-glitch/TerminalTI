@@ -11,6 +11,7 @@ import unittest
 from unittest import mock
 
 from core import agent as ag
+from core import andamento
 from core import firmware as fw
 from core.ews_client import LexmarkEWSClient
 from web_ui import server as web
@@ -192,11 +193,11 @@ class Envio(unittest.TestCase):
             self.assertTrue(a._executar_acao_confirmada(pin).ok)
             bloqueado = web._dispatch_api("/api/critical/qualquer", {"ip": "10.0.0.9"}, "10.0.0.9")
             fim = time.monotonic() + 10
-            while fw.estado()["ativo"] and time.monotonic() < fim:
+            while andamento.estado()["ativo"] and time.monotonic() < fim:
                 time.sleep(0.02)
-            e = fw.estado()
+            e = andamento.estado()
             self.assertFalse(e["ativo"])
-            self.assertIn("Firmware em andamento", bloqueado["erro"])
+            self.assertIn("em andamento", bloqueado["erro"])
             self.assertLessEqual(imp.posts, 1)
             if imp.recebido is not None:
                 self.assertEqual(imp.campo, "code_update")

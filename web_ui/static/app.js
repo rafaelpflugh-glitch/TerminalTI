@@ -36,13 +36,13 @@ function setStatus(text) {
   $("footer-status").textContent = text;
 }
 
-function toast(msg, isError = false) {
+function toast(msg, isError = false, tempo = 4200) {
   const stack = $("toast-stack");
   const div = document.createElement("div");
   div.className = "toast" + (isError ? " err" : "");
   div.textContent = msg;
   stack.appendChild(div);
-  setTimeout(() => div.remove(), 4200);
+  setTimeout(() => div.remove(), tempo);
 }
 
 async function api(path, payload = {}, method = "POST") {
@@ -301,38 +301,59 @@ function appendChat(role, text, meta = "", cls = "") {
   box.scrollTop = box.scrollHeight;
 }
 
-// Mostra o andamento do firmware; o envio roda no programa e continua mesmo se a tela recarregar.
-async function acompanharFirmware() {
-  if (state.fwAtivo) return;
-  let e = {};
+// Mostra o andamento de firmware ou reset; o trabalho roda no programa e continua mesmo se a tela recarregar.
+const FASES_RESET = ["envio", "reinicio", "religou", "fim"];
+
+function mostrarReset(e) {
+  $("reset-painel").hidden = false;
+  $("reset-painel").dataset.fim = e.ativo ? "" : (e.ok_final ? "ok" : "erro");
+  $("reset-titulo").textContent = `${e.titulo} em ${e.ip}`;
+  $("reset-tempo").textContent = `${Math.floor(e.segundos / 60)}:${String(e.segundos % 60).padStart(2, "0")}`;
+  $("reset-texto").textContent = e.texto;
+  if (e.ativo) state.faseReset = Math.max(0, FASES_RESET.indexOf(e.fase));
+  document.querySelectorAll("#reset-passos li").forEach((li, i) => {
+    const feito = e.ativo ? i < state.faseReset : e.ok_final;
+    li.className = feito ? "feito" : (e.ativo && i === state.faseReset ? "atual" : "");
+  });
+}
+
+function mostrarFirmware(e) {
+  $("fw-trilha").hidden = !e.ativo;
+  $("fw-barra").style.width = `${e.percentual}%`;
+  $("fw-saida").textContent = `${e.ip}: ${e.texto}${e.ativo && e.fase === "envio" ? ` ${e.percentual}%` : ""}`;
+}
+
+function travarZonaCritica(sim) {
+  state.ocupado = sim;
+  document.querySelectorAll(".crit-btn, #btn-fw-ler").forEach((b) => { b.disabled = sim; });
+  $("btn-crit-fw").disabled = sim || !($("fw-caminho").value.trim() || $("fw-lista").value);
+}
+
+async function acompanhar() {
+  if (state.acompanhando) return;
+  state.acompanhando = true;
+  let e = { ativo: false };
+  let viu = false;
   try {
     do {
       try {
-        e = await (await fetch("/api/firmware/status", { method: "POST", body: "{}" })).json();
+        e = await (await fetch("/api/andamento", { method: "POST", body: "{}" })).json();
       } catch {
-        e = { ativo: state.fwAtivo, texto: "O programa não respondeu. NÃO DESLIGUE a impressora.", percentual: 0 };
+        if (!viu) return;
+        e = { ...e, texto: "O programa não respondeu. Não desligue a impressora." };
       }
-      if (e.ativo) {
-        state.fwAtivo = true;
-        $("btn-crit-fw").disabled = $("btn-fw-ler").disabled = true;
-        $("fw-trilha").hidden = false;
-        $("fw-barra").style.width = `${e.percentual}%`;
-        $("fw-saida").textContent = `${e.ip}: ${e.texto}${e.fase === "envio" ? ` ${e.percentual}%` : ""}`;
-        await new Promise((r) => setTimeout(r, 1000));
-      }
+      if (!e.ativo && !viu) return; // resultado antigo: não repete
+      if (e.ativo && !viu) travarZonaCritica(true);
+      viu = true;
+      (e.tipo === "reset" ? mostrarReset : mostrarFirmware)(e);
+      if (e.ativo) await new Promise((r) => setTimeout(r, 1000));
     } while (e.ativo);
-    if (e.fase === "fim") {
-      $("fw-saida").textContent = `${e.ip}: ${e.texto}`;
-      if (state.fwAtivo) {
-        addLog(`Firmware em ${e.ip}: ${e.texto}`);
-        toast(e.texto.split("\n")[0], !e.ok_final);
-      }
-    }
+    addLog(`${e.titulo} em ${e.ip}: ${e.texto}`);
+    toast(e.texto.split("\n")[0], !e.ok_final, 20000);
+    if (e.novo_ip && currentIp() === e.ip) $("ip-input").value = e.novo_ip;
   } finally {
-    state.fwAtivo = false;
-    $("fw-trilha").hidden = true;
-    $("btn-fw-ler").disabled = false;
-    $("btn-crit-fw").disabled = !($("fw-caminho").value.trim() || $("fw-lista").value);
+    state.acompanhando = false;
+    if (viu) travarZonaCritica(false);
   }
 }
 
@@ -367,9 +388,11 @@ function openPinModal(pend) {
     li.style.marginBottom = "4px";
     ul.appendChild(li);
   });
+  const semPin = pend.pede_pin === false;
+  $("pin-campo").hidden = semPin;
   $("pin-prompt-label").textContent = `Digite o PIN  ${pend.token}  para destravar (expira em ${pend.segundos}s):`;
-  $("pin-input").value = "";
-  $("btn-pin-confirm").disabled = true;
+  $("pin-input").value = semPin ? pend.token : "";
+  $("btn-pin-confirm").disabled = !semPin;
   openModal("modal-pin");
 }
 
@@ -619,11 +642,11 @@ document.addEventListener("DOMContentLoaded", () => {
     closeModal("modal-pin");
     state.pendingPin = null;
     const critico = pend.tool.startsWith("critico_");
-    if (critico) $("eng-output").textContent = `${pend.titulo} em ${pend.ip}: executando. Um reset pode levar alguns minutos.`;
+    if (critico) $("eng-output").textContent = `${pend.titulo} em ${pend.ip}: executando.`;
     const res = await sendAgentCommand(`CONFIRMAR ${pin}`, false);
     toast(res.mensagem.split("\n")[0], !res.ok);
     if (critico) $("eng-output").textContent = res.mensagem;
-    if (pend.tool === "critico_atualizar_firmware" && res.ok) acompanharFirmware();
+    if (critico && res.ok) acompanhar();
     if (pend.tool === "configurar_painel_geral" && res.ok) {
       window.open(`http://${pend.ip}/cgi-bin/dynamic/printer/config/remote_oppanel.html`, "_blank");
     }
@@ -881,7 +904,7 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   // Firmware
   const fwLiberar = () => {
-    const nada = state.fwAtivo || !($("fw-caminho").value.trim() || $("fw-lista").value);
+    const nada = state.ocupado || !($("fw-caminho").value.trim() || $("fw-lista").value);
     $("btn-crit-fw").disabled = nada;
   };
   $("fw-lista").addEventListener("change", fwLiberar);
@@ -903,6 +926,9 @@ document.addEventListener("DOMContentLoaded", () => {
       $("fw-lista").replaceChildren(new Option(opcoes.length ? "Escolha a versão" : "Nenhum arquivo deste modelo na pasta", ""), ...opcoes);
       $("fw-lista").disabled = !opcoes.length;
       const avisos = [...new Set(r.arquivos.map((a) => a.bloqueio).filter(Boolean))];
+      avisos.unshift(r.recebe
+        ? "Pronta para receber firmware."
+        : "Ainda NÃO está pronta para receber firmware (cartucho recusado ou outro erro no visor).\nDesligue, segure 3 + 4 + 6 no teclado e ligue. Solte depois de 10 segundos e leia a versão de novo.");
       $("fw-saida").textContent = [`${r.instalado.modelo} em ${r.ip}, serial ${r.instalado.serial}: ${r.instalado.codigo}`, ...avisos].join("\n");
     } catch (erro) {
       $("fw-saida").textContent = erro.message;
@@ -916,5 +942,5 @@ document.addEventListener("DOMContentLoaded", () => {
     if (r.confirmacao_pendente) openPinModal(r.confirmacao_pendente);
     else $("fw-saida").textContent = r.mensagem;
   });
-  acompanharFirmware();
+  acompanhar();
 });

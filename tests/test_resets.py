@@ -2,12 +2,14 @@
 
 from contextlib import ExitStack
 import re
+import time
 import unittest
 from unittest import mock
 
 import requests
 
 from core import agent as ag
+from core import andamento
 from core import ews_client as ec
 from core import pjl_snmp_client as pjl
 from core import safe_tools as st
@@ -96,7 +98,7 @@ class Envio(unittest.TestCase):
 
 
 class Resultado(unittest.TestCase):
-    def rodar(self, uptimes, acao=st.critico_apagar_nvram, seriais=("A", "A"), datas=()):
+    def rodar(self, uptimes, acao=st.critico_apagar_nvram, seriais=("A-1-0", "A-2-0"), datas=(), novo_ip=""):
         relogio, tempos, series = [0.0], list(uptimes), list(seriais)
 
         def snmp(_ip, oid, *_a, **_k):
@@ -111,6 +113,8 @@ class Resultado(unittest.TestCase):
                 getattr(ews, metodo).return_value = {"status_code": "200"}
             ews.ler_data_apagamento.side_effect = list(datas)
             p.enter_context(mock.patch.object(st, "_snmp_seguro", snmp))
+            p.enter_context(mock.patch.object(st, "_procurar_serial", lambda *_: novo_ip))
+            p.enter_context(mock.patch.object(st, "_esperar_pronta", lambda *_: "Pronto"))
             p.enter_context(mock.patch.object(st.time, "sleep", lambda s: relogio.__setitem__(0, relogio[0] + s)))
             p.enter_context(mock.patch.object(st.time, "monotonic", lambda: relogio[0]))
             return acao("10.0.0.9")
@@ -118,14 +122,24 @@ class Resultado(unittest.TestCase):
     def test_estados(self):
         for uptimes, seriais, estado, ok in (
             ([9000, 9300, None, None, None, None, 500], ("A", "A"), "reiniciou", True),
-            ([9000, None, None, None, 500], ("A", "B"), "outra", True),
-            ([9000, 9300, None], ("A", "A"), "sumiu", True),
+            ([9000, None, None, None, 500], ("A", "B"), "outra", False),
+            ([9000, 9300, None], ("A", "A"), "sumiu", False),
             ([9000, None, 9600, 9900], ("A", "A"), "sem_reinicio", False),
-            ([None], ("N/D", "N/D"), "sem_snmp", True),
+            ([None], ("N/D", "N/D"), "sem_snmp", False),
         ):
             r = self.rodar(uptimes, seriais=seriais)
             self.assertEqual((r["estado"], r["ok"], r["confirmado"]), (estado, ok, None))
-            self.assertNotIn("confirmado em", r["resumo"])
+            self.assertEqual("concluído" in r["resumo"], ok)
+        r = self.rodar([9000, None], novo_ip="10.0.0.50")
+        self.assertEqual((r["estado"], r["ok"], r["novo_ip"]), ("mudou_ip", True, "10.0.0.50"))
+
+    def test_procura_pelo_serial_e_espera_o_visor(self):
+        with mock.patch.object(st, "_snmp_seguro", lambda ip, *_a, **_k: "A-9-0" if ip == "10.0.0.77" else "N/D"):
+            self.assertEqual(st._procurar_serial("10.0.0.9", "public", "A"), "10.0.0.77")
+            self.assertEqual(st._procurar_serial("10.0.0.9", "public", "B"), "")
+        with mock.patch.object(st, "_snmp_seguro", side_effect=["", "N/D", "Ocupada .", "Pronto ."]), \
+                mock.patch.object(st.time, "sleep"):
+            self.assertEqual(st._esperar_pronta("10.0.0.9", "public"), "Pronto")
 
     def test_wipe_so_confirma_com_data_nova(self):
         volta = [9000, None, None, None, 500]
@@ -141,6 +155,9 @@ class Pedido(unittest.TestCase):
         alvo = mock.patch.object(ag, "identificar_alvo_rapido", return_value={"modelo": "X", "serial": "1"})
         alvo.start()
         self.addCleanup(alvo.stop)
+        rede = mock.patch.object(ag, "LexmarkEWSClient", side_effect=OSError)
+        rede.start()
+        self.addCleanup(rede.stop)
 
     def pedir(self, texto):
         return self.agente.processar_comando(texto, ip_padrao="10.0.0.9", community="grupo")
@@ -156,9 +173,18 @@ class Pedido(unittest.TestCase):
             kw = self.pedir(texto).confirmacao_pendente.kwargs
             self.assertEqual((kw["escopo"], kw["community"]), (escopo, "grupo"), texto)
 
-    def test_botoes_da_zona_critica_pedem_pin(self):
+    def test_aviso_de_ip_fixo(self):
+        for ucf, texto in ((b"IPDHCPENABLE TRUE\n", "automático"), (b"IPDHCPENABLE FALSE\n", "FIXO"), (b"", "Não deu para ler")):
+            with mock.patch.object(ag, "LexmarkEWSClient") as ews:
+                ews.return_value.exportar_configuracao_ucf.return_value = ucf
+                riscos = self.pedir("restaurar padroes de fabrica rede").confirmacao_pendente.riscos
+            self.assertIn(texto, riscos[1])
+
+    def test_botoes_da_zona_critica(self):
         html = (ag.ROOT_DIR / "web_ui" / "static" / "index.html").read_text(encoding="utf-8")
         pedidos = [self.pedir(c).confirmacao_pendente for c in re.findall(r'crit-btn" data-cmd="([^"]+)"', html)]
+        self.assertFalse(any(p.pede_pin for p in pedidos))
+        self.assertTrue(self.agente.preparar_pjl_critico("LRESET", "10.0.0.9").confirmacao_pendente.pede_pin)
         self.assertEqual([(p.tool, p.kwargs.get("escopo")) for p in pedidos], [
             ("critico_restaurar_fabrica", "base"), ("critico_restaurar_fabrica", "network"),
             ("critico_restaurar_fabrica", "les"), ("critico_apagar_nvram", None), ("critico_wipe_fora_de_servico", None)])
@@ -166,13 +192,18 @@ class Pedido(unittest.TestCase):
     def test_formatar_disco_nao_vira_outro_reset(self):
         self.assertIsNone(self.pedir("formatar disco").confirmacao_pendente)
 
-    def test_pin_vale_uma_vez(self):
+    def test_confirmacao_vale_uma_vez(self):
         token = self.pedir("wipe fora de servico").confirmacao_pendente.token
-        acao = mock.Mock(return_value={"ok": True, "resumo": "x"})
+        acao = mock.Mock(return_value={"ok": True, "resumo": "acabou"})
         with mock.patch.dict(ag.CRITICAL_TOOL_REGISTRY, critico_wipe_fora_de_servico=acao):
             self.assertTrue(self.pedir(f"CONFIRMAR {token}").ok)
             self.assertFalse(self.pedir(f"CONFIRMAR {token}").ok)
+            fim = time.monotonic() + 5
+            while andamento.estado()["ativo"] and time.monotonic() < fim:
+                time.sleep(0.01)
         acao.assert_called_once_with(ip="10.0.0.9", community="grupo")
+        e = andamento.estado()
+        self.assertEqual((e["tipo"], e["fase"], e["ok"], e["texto"]), ("reset", "fim", True, "acabou"))
 
 
 if __name__ == "__main__":

@@ -11,7 +11,6 @@ import re
 import shutil
 import socket
 import tempfile
-import threading
 import time
 import uuid
 from pathlib import Path
@@ -20,6 +19,8 @@ from urllib.parse import urljoin
 
 import requests
 
+from core import andamento
+from core.andamento import marcar as _marcar
 from core.ews_client import EWSClientError, LexmarkEWSClient, _EWSHTMLFormParser
 from core.pjl_snmp_client import snmp_get
 
@@ -269,43 +270,15 @@ COMO_DESTRAVAR = (
 )
 
 
-# ---------------------------------------------------------------- trabalho em segundo plano
-_TRAVA = threading.Lock()
-_ESTADO: Dict[str, Any] = {"ativo": False, "ip": "", "fase": "", "percentual": 0, "texto": "", "ok": None}
-
-
-def estado() -> Dict[str, Any]:
-    with _TRAVA:
-        return dict(_ESTADO)
-
-
-def _marcar(**novo: Any) -> None:
-    with _TRAVA:
-        _ESTADO.update(novo)
-
-
-def ocupada(ip: str) -> bool:
-    e = estado()
-    return bool(e["ativo"] and e["ip"] == ip)
-
-
 def iniciar(ip: str, caminho: str, serial: str, codigo: str, community: str = "public") -> None:
-    """Começa o envio já confirmado por PIN. Um por vez; fechar a janela não interrompe."""
-    with _TRAVA:
-        if _ESTADO["ativo"]:
-            raise RuntimeError(f"Já existe um firmware em andamento em {_ESTADO['ip']}.")
-        _ESTADO.update(ativo=True, ip=ip, fase="preparo", percentual=0, ok=None, texto="Conferindo a impressora e o arquivo.")
-    try:
-        threading.Thread(target=_trabalhar, args=(ip, caminho, serial, codigo, community), daemon=False).start()
-    except Exception:
-        _marcar(ativo=False)
-        raise
+    """Começa o envio já confirmado por PIN."""
+    andamento.iniciar("firmware", ip, "Firmware", lambda: _trabalhar(ip, caminho, serial, codigo, community))
 
 
-def _trabalhar(ip: str, caminho: str, serial: str, codigo: str, community: str) -> None:
+def _trabalhar(ip: str, caminho: str, serial: str, codigo: str, community: str) -> Dict[str, Any]:
     pasta = None
     enviando = False
-    resultado: Dict[str, Any] = {"ok": False, "texto": "Falha inesperada. Veja o visor antes de desligar."}
+    _marcar(texto="Conferindo a impressora e o arquivo.")
     try:
         arquivo = ler_arquivo(caminho)
         pasta = Path(tempfile.mkdtemp(prefix="terminalti_fw_"))
@@ -342,4 +315,4 @@ def _trabalhar(ip: str, caminho: str, serial: str, codigo: str, community: str) 
     finally:
         if pasta:
             shutil.rmtree(pasta, ignore_errors=True)
-        _marcar(ativo=False, fase="fim", ok=resultado["ok"], texto=resultado["texto"])
+    return resultado

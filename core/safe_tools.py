@@ -27,7 +27,7 @@ import socket
 import time
 from typing import Any, Dict, List, Optional
 
-from core import firmware
+from core import andamento, firmware
 from core.backup_exporter import exportar_backup_estruturado
 from core.catalog import ICONES_HOME_CAMPOS, MODO_SCANNER_OPCOES
 from core.controle_mapa import consultar_mapa
@@ -1021,8 +1021,10 @@ def validar_pre_voo_ip_estatico(novo_ip: str, mascara: str, gateway: str) -> Dic
 
 OID_UPTIME = "1.3.6.1.2.1.1.3.0"
 OID_SERIAL = "1.3.6.1.2.1.43.5.1.1.17.1"
-ESPERA_QUEDA = 60.0  # tempo para a impressora começar a reiniciar
-ESPERA_VOLTA = 240.0  # tempo para ela voltar a responder
+ESPERA_QUEDA = 180.0  # tempo para a impressora começar a reiniciar
+ESPERA_VOLTA = 600.0  # tempo para ela voltar a responder (a MX511 levou quase 4 min)
+ESPERA_PRONTA = 180.0  # tempo para o visor sair de "Ocupada" depois de voltar
+PROCURAR_APOS = 180.0  # sem resposta por este tempo: procura o serial em outro IP da faixa
 
 
 def _uptime(ip: str, community: str) -> Optional[int]:
@@ -1031,31 +1033,73 @@ def _uptime(ip: str, community: str) -> Optional[int]:
     return int(ticks.group(1)) if ticks else None
 
 
-def _acompanhar_reinicio(ip: str, community: str, antes: Optional[int], serial: str) -> str:
-    """Devolve 'reiniciou', 'sumiu', 'outra', 'sem_reinicio' ou 'sem_snmp'."""
+def _so_serial(texto: str) -> str:
+    return texto.split("-")[0].strip()  # "701644HH03ND3-139-0"
+
+
+def _procurar_serial(ip: str, community: str, serial: str) -> str:
+    """Procura a mesma impressora em outro IP da faixa /24. Só leitura SNMP."""
+    base = ip.rsplit(".", 1)[0]
+    outros = [f"{base}.{n}" for n in range(1, 255) if f"{base}.{n}" != ip]
+    with ThreadPoolExecutor(max_workers=16) as grupo:
+        lidos = grupo.map(lambda i: _so_serial(_snmp_seguro(i, OID_SERIAL, community, timeout=1.0)), outros)
+        return next((i for i, s in zip(outros, list(lidos)) if s == serial), "")
+
+
+def _acompanhar_reinicio(ip: str, community: str, antes: Optional[int], serial: str) -> tuple:
+    """Devolve (estado, ip atual): 'reiniciou', 'mudou_ip', 'sumiu', 'outra', 'sem_reinicio' ou 'sem_snmp'."""
     if antes is None:
-        return "sem_snmp"
+        return "sem_snmp", ip
     inicio = time.monotonic()
     falhas = 0
+    procurar = 0.0
     while time.monotonic() - inicio < (ESPERA_VOLTA if falhas >= 3 else ESPERA_QUEDA):
         time.sleep(3)
         agora = _uptime(ip, community)
         if agora is None:
             falhas += 1
+            if falhas == 3:
+                andamento.marcar(fase="reinicio", texto="A impressora saiu da rede e está reiniciando. Não desligue.")
+                procurar = time.monotonic() + PROCURAR_APOS
+            elif falhas > 3 and time.monotonic() >= procurar:
+                andamento.marcar(texto="Está demorando. Procurando se ela voltou com outro IP. Não desligue.")
+                novo = _procurar_serial(ip, community, serial)
+                if novo:
+                    return "mudou_ip", novo
+                procurar = time.monotonic() + 60
         elif agora < antes:
-            return "reiniciou" if _snmp_seguro(ip, OID_SERIAL, community) == serial else "outra"
+            return ("reiniciou" if _so_serial(_snmp_seguro(ip, OID_SERIAL, community)) == serial else "outra"), ip
         elif falhas < 3:
             falhas = 0
-    return "sumiu" if falhas >= 3 and _uptime(ip, community) is None else "sem_reinicio"
+    return ("sumiu" if falhas >= 3 and _uptime(ip, community) is None else "sem_reinicio"), ip
+
+
+def _esperar_pronta(ip: str, community: str) -> str:
+    """Espera o visor sair de 'Ocupada' e devolve o que ele mostra ('' se não der tempo)."""
+    inicio = time.monotonic()
+    while time.monotonic() - inicio < ESPERA_PRONTA:
+        visor = _snmp_seguro(ip, "1.3.6.1.2.1.43.16.5.1.2.1.1", community, timeout=2.0)
+        if visor.strip() and visor != "N/D" and not re.match(r"(ocupad|busy)", visor.strip(), re.IGNORECASE):
+            return visor.strip(" .")
+        time.sleep(3)
+    return ""
 
 
 def _executar_reset(ip: str, community: str, nome: str, enviar: Any, ler_marca: Any = None) -> Dict[str, Any]:
-    """Envia uma vez, acompanha o reinício e só diz 'confirmado' quando a impressora mostra isso."""
+    """Envia uma vez, acompanha o reinício até o visor liberar e diz só o que a impressora mostrou."""
+    andamento.marcar(fase="envio", texto="Enviando o pedido.")
     antes = _uptime(ip, community)
-    serial = _snmp_seguro(ip, OID_SERIAL, community)
+    serial = _so_serial(_snmp_seguro(ip, OID_SERIAL, community))
     marca = ler_marca() if ler_marca else None
     http = enviar()["status_code"]
-    estado = _acompanhar_reinicio(ip, community, antes, serial)
+    andamento.marcar(fase="envio", texto="Pedido entregue. Esperando a impressora reiniciar. Não desligue.")
+    estado, ip_atual = _acompanhar_reinicio(ip, community, antes, serial)
+
+    visor = ""
+    if estado in ("reiniciou", "mudou_ip"):
+        onde = f" em outro IP: {ip_atual}" if ip_atual != ip else ""
+        andamento.marcar(fase="religou", texto=f"A impressora religou{onde}. Esperando ficar pronta.")
+        visor = _esperar_pronta(ip_atual, community)
 
     confirmado = None
     if marca is not None and estado in ("reiniciou", "sem_reinicio"):
@@ -1065,23 +1109,25 @@ def _executar_reset(ip: str, community: str, nome: str, enviar: Any, ler_marca: 
             nova = ""
         if nova and nova != marca:
             confirmado = True
+    final = f"Visor: {visor}." if visor else "O visor ainda não liberou. Confira nela."
+    texto = {
+        "reiniciou": f"{nome}: concluído. A impressora religou no mesmo IP ({ip}). {final}",
+        "mudou_ip": f"{nome}: concluído. A impressora mudou de IP: era {ip}, agora é {ip_atual}. {final}",
+        "sumiu": f"{nome}: enviado, mas a impressora não voltou em {int(ESPERA_VOLTA // 60)} minutos, nem em outro IP desta faixa. "
+                 "Não desligue se o visor mostrar trabalho em andamento.",
+        "outra": f"{nome}: enviado, mas outro equipamento responde agora em {ip}. Procure a impressora pelo botão Rede.",
+        "sem_reinicio": f"{nome}: enviado, mas a impressora {ip} não reiniciou. Confira nela.",
+        "sem_snmp": f"{nome}: enviado, mas não foi possível acompanhar {ip} por SNMP. Confira nela.",
+    }[estado]
     if confirmado:
-        titulo = f"{nome}: confirmado em {ip}. A impressora registrou o apagamento em {nova}."
-    else:
-        titulo = {
-            "reiniciou": f"{nome}: enviado, e a impressora {ip} reiniciou. Confira o resultado nela.",
-            "sumiu": f"{nome}: enviado, e a impressora parou de responder em {ip}. "
-                     "Ela pode ainda estar trabalhando ou ter mudado de IP: veja o visor ou use o botão Rede.",
-            "outra": f"{nome}: enviado, mas outro equipamento responde agora em {ip}. Procure a impressora pelo botão Rede.",
-            "sem_reinicio": f"{nome}: enviado, mas NÃO confirmado. A impressora {ip} não reiniciou. Confira nela.",
-            "sem_snmp": f"{nome}: enviado, mas NÃO confirmado. Não foi possível acompanhar {ip} por SNMP. Confira nela.",
-        }[estado]
+        texto += f"\nA impressora registrou o apagamento em {nova}."
     return {
-        "ok": estado != "sem_reinicio" or bool(confirmado),
+        "ok": estado in ("reiniciou", "mudou_ip") or bool(confirmado),
         "ip": ip,
+        "novo_ip": ip_atual if ip_atual != ip else "",
         "confirmado": confirmado,
         "estado": estado,
-        "resumo": f"{titulo}\n• Resposta ao envio: {http if http == 'sem resposta' else 'HTTP ' + http}",
+        "resumo": texto if http != "sem resposta" else f"{texto}\nEla reiniciou sem responder ao pedido.",
     }
 
 

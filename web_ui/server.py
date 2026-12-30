@@ -12,6 +12,7 @@ nativa via Microsoft Edge / Google Chrome (--app), sem barra de navegador.
 from __future__ import annotations
 
 import base64
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -26,7 +27,7 @@ from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 import webbrowser
 
-from core import firmware
+from core import andamento, firmware
 from core.agent import (
     TerminalTIAgent,
     carregar_config_agente,
@@ -129,6 +130,7 @@ def _resposta_agente(resp: Any) -> Dict[str, Any]:
             "parametros": p.resumo_parametros,
             "riscos": p.riscos,
             "segundos": p.segundos_restantes(),
+            "pede_pin": p.pede_pin,
         }
     return {"ok": resp.ok, "motor": resp.motor, "acao": resp.acao, "mensagem": resp.mensagem, "confirmacao_pendente": pend}
 
@@ -187,8 +189,8 @@ def _dispatch_api(path: str, body: Dict[str, Any], ip_inicial: str) -> Dict[str,
     ip = str(body.get("ip") or ip_inicial or "192.168.14.134").strip()
     community = str(body.get("community") or "public").strip() or "public"
 
-    if firmware.ocupada(ip) and path not in ("/api/state", "/api/firmware/status"):
-        return {"ok": False, "erro": f"Firmware em andamento em {ip}. Espere terminar para usar esta impressora."}
+    if andamento.ocupada(ip) and path not in ("/api/state", "/api/andamento"):
+        return {"ok": False, "erro": f"{andamento.estado()['titulo']} em andamento em {ip}. Espere terminar para usar esta impressora."}
 
     # 1. Estado inicial / catálogo / preferências persistentes
     if path == "/api/state":
@@ -505,12 +507,16 @@ def _dispatch_api(path: str, body: Dict[str, Any], ip_inicial: str) -> Dict[str,
         return {"ok": ok, "mensagem": msg}
 
     # 14. Firmware: lista da pasta, preparo (PIN) e andamento
-    if path == "/api/firmware/status":
-        return {**firmware.estado(), "ok_final": firmware.estado()["ok"], "ok": True}
+    if path == "/api/andamento":
+        e = andamento.estado()
+        return {**e, "ok_final": e["ok"], "ok": True}
 
     if path == "/api/firmware/listar":
         instalado = firmware.ler_instalado(ip, community)
-        return {"ok": True, "ip": ip, "instalado": instalado, "arquivos": firmware.listar_para(instalado)}
+        with ThreadPoolExecutor(max_workers=1) as fundo:  # o eco pode levar 12 s; a pasta, 10 s
+            eco = fundo.submit(firmware.processa_dados, ip)
+            arquivos = firmware.listar_para(instalado)
+            return {"ok": True, "ip": ip, "instalado": instalado, "arquivos": arquivos, "recebe": eco.result()}
 
     if path == "/api/firmware/preparar":
         with _AGENTE_LOCK:

@@ -565,7 +565,7 @@ Operações críticas (firmware, wipe, NVRAM, fábrica, IP estático) sempre exi
         <div class="page-header">
           <div>
             <h1 class="page-title">Engenharia</h1>
-            <p class="page-sub">Ferramentas de baixo nível (PJL 9100, SNMPv2c, SE Menu) e zona crítica protegida por PIN.</p>
+            <p class="page-sub">Ferramentas de baixo nível (PJL 9100, SNMPv2c, SE Menu) e zona crítica.</p>
           </div>
         </div>
 
@@ -625,16 +625,17 @@ Operações críticas (firmware, wipe, NVRAM, fábrica, IP estático) sempre exi
         <div class="card card-danger">
           <div class="card-header">
             <div>
-              <h2 class="card-title" style="color:var(--danger);">Zona Crítica (Pré-checagem + Confirmação com PIN)</h2>
-              <p class="card-desc">Todas as operações abaixo abrem o modal de validação SNMP, alertas de consequências e PIN de 4 dígitos.</p>
+              <h2 class="card-title" style="color:var(--danger);">Zona Crítica</h2>
+              <p class="card-desc">Tudo aqui mostra a impressora e as consequências antes de confirmar. Firmware também pede PIN.</p>
             </div>
           </div>
 
           <div class="field mb-12">
             <label for="fw-lista">Firmware</label>
+            <div class="card-desc" style="margin-bottom:8px;">Com a impressora em Pronto, é só enviar. Se ela recusa o cartucho, ligue segurando <strong>3 + 4 + 6</strong> por 10 segundos.</div>
             <div class="btn-row">
               <button class="btn" id="btn-fw-ler">Ler versão e buscar arquivos</button>
-              <select class="select" id="fw-lista" style="flex:1; max-width:440px;" disabled><option>Leia a impressora primeiro</option></select>
+              <select class="select" id="fw-lista" style="flex:1; max-width:440px;" disabled><option value="">Leia a impressora primeiro</option></select>
               <button class="btn btn-danger-outline" id="btn-crit-fw" disabled>Enviar firmware</button>
             </div>
             <input type="text" class="input" id="fw-caminho" style="max-width:640px; margin-top:8px;" placeholder="Outro arquivo: cole o caminho completo do .fls" />
@@ -648,6 +649,16 @@ Operações críticas (firmware, wipe, NVRAM, fábrica, IP estático) sempre exi
             <button class="btn btn-danger-outline crit-btn" data-cmd="restaurar padroes de fabrica dos apps">Restaurar apps</button>
             <button class="btn btn-danger-outline crit-btn" data-cmd="apagar nvram">Apagar memória</button>
             <button class="btn btn-danger-outline crit-btn" data-cmd="wipe fora de servico">Apagar fora de serviço</button>
+          </div>
+          <div class="reset-painel" id="reset-painel" hidden>
+            <div class="reset-topo"><strong id="reset-titulo"></strong><span class="mono" id="reset-tempo"></span></div>
+            <ol class="reset-passos" id="reset-passos">
+              <li data-fase="envio">Enviado</li>
+              <li data-fase="reinicio">Reiniciando</li>
+              <li data-fase="religou">Religou</li>
+              <li data-fase="fim">Pronta</li>
+            </ol>
+            <div id="reset-texto" role="status"></div>
           </div>
           <div class="card-desc" style="margin:14px 0 8px;">Só no painel da impressora (MX610 e MX611), com passo a passo:</div>
           <div class="btn-row">
@@ -803,7 +814,7 @@ Operações críticas (firmware, wipe, NVRAM, fábrica, IP estático) sempre exi
       <div class="code-output" id="pin-target" style="margin-top:0; margin-bottom:12px;"></div>
       <div style="font-size:12px; font-weight:600; color:var(--warning); margin-bottom:6px;">CONSEQUÊNCIAS E ALERTAS</div>
       <ul id="pin-risks" style="margin:0 0 14px 18px; padding:0; font-size:12.5px; color:var(--text-secondary);"></ul>
-      <div class="field">
+      <div class="field" id="pin-campo">
         <label id="pin-prompt-label">Digite o PIN para autorizar:</label>
         <input id="pin-input" class="input mono" style="width:140px; font-size:16px; font-weight:700; text-align:center;" maxlength="4" />
       </div>

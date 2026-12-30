@@ -36,8 +36,9 @@ import unicodedata
 
 import requests
 
-from core import firmware
+from core import andamento, firmware
 from core.controle_mapa import consultar_mapa
+from core.ews_client import LexmarkEWSClient
 from core.safe_tools import (
     BOTOES_HOME_ALIASES,
     CRITICAL_TOOL_REGISTRY,
@@ -64,6 +65,9 @@ TERMOS_HARD_LOCK = [
 ]
 
 
+RESETS = ("critico_restaurar_fabrica", "critico_apagar_nvram", "critico_wipe_fora_de_servico")
+
+
 @dataclass
 class PendingCriticalAction:
     token: str
@@ -76,6 +80,7 @@ class PendingCriticalAction:
     resumo_parametros: str
     riscos: List[str]
     criado_em: float
+    pede_pin: bool = True  # resets pedem só a confirmação na janela
 
     def expirou(self) -> bool:
         return (time.time() - self.criado_em) > EXPIRACAO_CONFIRMACAO_SEG
@@ -347,6 +352,7 @@ class TerminalTIAgent:
             resumo_parametros=resumo_parametros,
             riscos=riscos,
             criado_em=time.time(),
+            pede_pin=tool not in RESETS,
         )
         self.acao_pendente = pending
 
@@ -454,12 +460,12 @@ class TerminalTIAgent:
                 ),
             )
 
-        if firmware.ocupada(pending.ip):
+        if andamento.ocupada(pending.ip):
             return AgentResponse(
                 ok=False,
                 motor="CONFIRMACAO-CRITICA",
-                acao="firmware_em_andamento",
-                mensagem=f"Há um firmware em andamento em {pending.ip}. Espere terminar.",
+                acao="em_andamento",
+                mensagem=f"{andamento.estado()['titulo']} em andamento em {pending.ip}. Espere terminar.",
             )
 
         # Consome a pendência antes de executar (uso único — evita dupla execução!)
@@ -474,6 +480,18 @@ class TerminalTIAgent:
             self.acao_pendente = None
         func = CRITICAL_TOOL_REGISTRY[pending.tool]
         try:
+            if pending.tool in RESETS:
+                def trabalho() -> Dict[str, Any]:
+                    r = func(**pending.kwargs)
+                    return {"ok": r["ok"], "texto": r["resumo"], "novo_ip": r.get("novo_ip", "")}
+
+                andamento.iniciar("reset", pending.ip, pending.titulo, trabalho)
+                return AgentResponse(
+                    ok=True,
+                    motor="CRITICO-EXECUTADO",
+                    acao=pending.tool,
+                    mensagem=f"{pending.titulo}: iniciado em {pending.ip}. Acompanhe em Engenharia.",
+                )
             res = func(**pending.kwargs)
             return AgentResponse(
                 ok=bool(res.get("ok", True)),
@@ -517,7 +535,7 @@ class TerminalTIAgent:
             return self._preparar_confirmacao_critica(
                 tool="critico_wipe_fora_de_servico",
                 kwargs={"ip": ip, "community": community},
-                titulo="Apagar fora de serviço (só a memória)",
+                titulo="Apagar fora de serviço",
                 ip=ip,
                 resumo_parametros="Apaga a memória. O disco NÃO é apagado.",
                 riscos=[
@@ -534,7 +552,7 @@ class TerminalTIAgent:
             return self._preparar_confirmacao_critica(
                 tool="critico_apagar_nvram",
                 kwargs={"ip": ip, "community": community},
-                titulo="Apagar memória da impressora",
+                titulo="Apagar memória",
                 ip=ip,
                 resumo_parametros="Volta ao padrão de fábrica",
                 riscos=[
@@ -549,22 +567,29 @@ class TerminalTIAgent:
         if any(k in norm for k in ("padrao de fabrica", "padroes de fabrica", "factory reset", "reset de fabrica", "restaurar fabrica")):
             if re.search(r"\b(rede|network|ip)\b", norm):
                 escopo = "network"
-                escopo_desc = "network (Apenas configurações de Rede/TCP-IP)"
-                riscos = [
-                    "RESETA A PLACA DE REDE para DHCP/padrão de fábrica!",
-                    "A impressora VAI PERDER O IP ESTÁTICO ATUAL e ficará inacessível neste IP até descobrir o novo IP.",
-                    "Se estiver acessando remotamente, você perderá a conexão com a máquina imediatamente.",
-                ]
+                escopo_desc = "Só as configurações de rede."
+                try:
+                    ucf = LexmarkEWSClient(ip, timeout=8).exportar_configuracao_ucf("settingfile.ucf").decode("utf-8", "replace")
+                    dhcp = re.search(r'^IPDHCPENABLE\s+"?(TRUE|FALSE|1|0)\b', ucf, re.MULTILINE | re.IGNORECASE)
+                except Exception:
+                    dhcp = None
+                riscos = ["Volta IP, nome e portas de rede ao padrão de fábrica."]
+                if dhcp and dhcp.group(1).upper() in ("TRUE", "1"):
+                    riscos.append("O IP desta impressora é automático (DHCP). Ela deve voltar sozinha, talvez com outro IP.")
+                elif dhcp:
+                    riscos.append(f"O IP desta impressora é FIXO. Ela vai perder o {ip} e pode sumir do programa.")
+                else:
+                    riscos.append(f"Não deu para ler se o IP é fixo. Se for, ela perde o {ip} e pode sumir do programa.")
             elif re.search(r"\b(apps?|les|esf|embarcad\w*|aplicativ\w*|soluc\w*)\b", norm):
                 escopo = "les"
-                escopo_desc = "les (Aplicativos embarcados eSF / Soluções)"
+                escopo_desc = "Aplicativos embarcados."
                 riscos = [
                     "REMOVE todos os apps que não vieram de fábrica, inclusive os embarcados NDD.",
                     "Os apps de fábrica voltam à configuração original. NDD e licença terão de ser instalados de novo.",
                 ]
             else:
                 escopo = "base"
-                escopo_desc = "base (Definições gerais da impressora — mantém IP de rede)"
+                escopo_desc = "Definições gerais. Mantém a rede."
                 riscos = [
                     "Apaga todas as configurações locais da impressora (bandejas, idioma, tela inicial, qualidade e atalhos).",
                     "A impressora pode reiniciar automaticamente durante o processo.",
@@ -573,9 +598,9 @@ class TerminalTIAgent:
             return self._preparar_confirmacao_critica(
                 tool="critico_restaurar_fabrica",
                 kwargs={"ip": ip, "escopo": escopo, "community": community},
-                titulo=f"Restaurar Padrões de Fábrica ({escopo})",
+                titulo={"base": "Restaurar definições", "network": "Restaurar rede", "les": "Restaurar apps"}[escopo],
                 ip=ip,
-                resumo_parametros=f"Escopo: {escopo_desc}",
+                resumo_parametros=escopo_desc,
                 riscos=riscos,
                 community=community,
             )
