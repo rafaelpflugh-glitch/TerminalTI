@@ -1127,6 +1127,23 @@ def critico_atualizar_firmware(ip: str, caminho_fls: str) -> Dict[str, Any]:
     }
 
 
+# PJL que apaga, formata, volta ao padrão de fábrica ou grava programação interna
+PJL_CRITICO = re.compile(
+    r"\b(LFORMAT|LDELETEFILE|LDEFRAG|LRESET|INITIALIZE|LPROGRAM\w*|LWRITEOM|FSDELETE|FSINIT|FSDOWNLOAD)\b",
+    re.IGNORECASE,
+)
+
+
+def critico_enviar_pjl(ip: str, comando: str) -> Dict[str, Any]:
+    ip = _validar_ip(ip)
+    resposta = enviar_pjl(ip, [comando], aguardar_resposta=True, timeout=6.0)
+    return {
+        "ok": True,
+        "ip": ip,
+        "resumo": f"Comando enviado para {ip}: {comando}\nO envio não confirma o resultado. Confira na impressora.\n{resposta}",
+    }
+
+
 # Registro separado — NUNCA chamado diretamente sem confirmação humana explícita com PIN
 CRITICAL_TOOL_REGISTRY = {
     "critico_restaurar_fabrica": critico_restaurar_fabrica,
@@ -1134,4 +1151,6 @@ CRITICAL_TOOL_REGISTRY = {
     "critico_wipe_fora_de_servico": critico_wipe_fora_de_servico,
     "critico_mudar_ip_estatico": critico_mudar_ip_estatico,
     "critico_atualizar_firmware": critico_atualizar_firmware,
+    "critico_enviar_pjl": critico_enviar_pjl,
+    "configurar_painel_geral": configurar_painel_geral,  # só quando liga o painel remoto
 }

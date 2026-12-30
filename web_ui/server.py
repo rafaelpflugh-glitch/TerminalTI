@@ -55,6 +55,7 @@ from core.ews_client import (
 from core.ntp_brasil import ler_status_relogio_impressora, sincronizar_hora_brasilia
 from core.pjl_snmp_client import enviar_pjl, escanear_portas_impressora, snmp_get
 from core.safe_tools import (
+    PJL_CRITICO,
     _snmp_seguro,
     alterar_idioma,
     alterar_visor_lcd,
@@ -110,6 +111,24 @@ def _salvar_prefs_ui(atualizacoes: Dict[str, Any]) -> Dict[str, Any]:
     except Exception:
         pass
     return prefs
+
+
+def _resposta_agente(resp: Any) -> Dict[str, Any]:
+    pend = None
+    if resp.confirmacao_pendente is not None:
+        p = resp.confirmacao_pendente
+        pend = {
+            "token": p.token,
+            "tool": p.tool,
+            "titulo": p.titulo,
+            "ip": p.ip,
+            "modelo": p.modelo_detectado,
+            "serial": p.serial_detectado,
+            "parametros": p.resumo_parametros,
+            "riscos": p.riscos,
+            "segundos": p.segundos_restantes(),
+        }
+    return {"ok": resp.ok, "motor": resp.motor, "acao": resp.acao, "mensagem": resp.mensagem, "confirmacao_pendente": pend}
 
 
 def _carregar_historico_ips(ip_inicial: str = "192.168.14.134") -> List[str]:
@@ -299,7 +318,6 @@ def _dispatch_api(path: str, body: Dict[str, Any], ip_inicial: str) -> Dict[str,
             ip,
             brilho=body.get("brilho"),
             bipe_adf=body.get("bipe_adf"),
-            ativar_vnc=body.get("ativar_vnc"),
         )
 
     # 8. Tela Inicial & Papel & Wallpaper
@@ -412,6 +430,9 @@ def _dispatch_api(path: str, body: Dict[str, Any], ip_inicial: str) -> Dict[str,
     # 12. Engenharia (PJL, SNMP, EWS/SE, Portas)
     if path == "/api/engineering/pjl":
         cmd = str(body.get("comando") or "INFO STATUS").strip()
+        if PJL_CRITICO.search(cmd):
+            with _AGENTE_LOCK:
+                return _resposta_agente(_AGENTE_SINGLETON.preparar_pjl_critico(cmd, ip, community))
         resp = enviar_pjl(ip, [cmd], aguardar_resposta=True, timeout=6.0)
         return {"ok": True, "resumo": resp}
 
@@ -446,27 +467,7 @@ def _dispatch_api(path: str, body: Dict[str, Any], ip_inicial: str) -> Dict[str,
         cmd = str(body.get("comando") or "").strip()
         with _AGENTE_LOCK:
             resp = _AGENTE_SINGLETON.processar_comando(cmd, ip_padrao=ip, community=community)
-        pend = None
-        if resp.confirmacao_pendente is not None:
-            p = resp.confirmacao_pendente
-            pend = {
-                "token": p.token,
-                "tool": p.tool,
-                "titulo": p.titulo,
-                "ip": p.ip,
-                "modelo": p.modelo_detectado,
-                "serial": p.serial_detectado,
-                "parametros": p.resumo_parametros,
-                "riscos": p.riscos,
-                "segundos": p.segundos_restantes(),
-            }
-        return {
-            "ok": resp.ok,
-            "motor": resp.motor,
-            "acao": resp.acao,
-            "mensagem": resp.mensagem,
-            "confirmacao_pendente": pend,
-        }
+        return _resposta_agente(resp)
 
     if path == "/api/agent/config":
         cfg_atual = carregar_config_agente()
@@ -495,21 +496,7 @@ def _dispatch_api(path: str, body: Dict[str, Any], ip_inicial: str) -> Dict[str,
         tmp = _salvar_temp_base64(body.get("nome", "firmware.fls"), body.get("conteudo_b64", ""))
         with _AGENTE_LOCK:
             resp = _AGENTE_SINGLETON.processar_comando(f'atualizar firmware "{tmp}"', ip_padrao=ip, community=community)
-        pend = None
-        if resp.confirmacao_pendente is not None:
-            p = resp.confirmacao_pendente
-            pend = {
-                "token": p.token,
-                "tool": p.tool,
-                "titulo": p.titulo,
-                "ip": p.ip,
-                "modelo": p.modelo_detectado,
-                "serial": p.serial_detectado,
-                "parametros": p.resumo_parametros,
-                "riscos": p.riscos,
-                "segundos": p.segundos_restantes(),
-            }
-        return {"ok": resp.ok, "motor": resp.motor, "acao": resp.acao, "mensagem": resp.mensagem, "confirmacao_pendente": pend}
+        return _resposta_agente(resp)
 
     return {"ok": False, "erro": f"Endpoint desconhecido: {path}"}
 

@@ -214,7 +214,15 @@
     const achados = filtrar();
     const corpo = el("mapa-corpo");
     corpo.replaceChildren();
-    achados.slice(0, mapa.visiveis).forEach((i) => {
+    achados.slice(0, mapa.visiveis).forEach((i, n) => {
+      if (achados[0].disparo && (n === 0 || (!i.disparo && achados[n - 1].disparo))) {
+        const faixa = document.createElement("tr");
+        faixa.className = "mapa-faixa";
+        const td = celula(i.disparo ? "Prontos para executar: clique no comando para abrir" : "Demais itens");
+        td.colSpan = 5;
+        faixa.appendChild(td);
+        corpo.appendChild(faixa);
+      }
       const tr = document.createElement("tr");
       tr.className = "mapa-linha";
       tr.tabIndex = 0;
@@ -248,7 +256,7 @@
       const resp = await fetch("/api/mapa");
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const dados = await resp.json();
-      mapa.itens = dados.itens;
+      mapa.itens = [...dados.itens.filter((i) => i.disparo), ...dados.itens.filter((i) => !i.disparo)];
       mapa.itens.forEach((i) => {
         i._busca = semAcento([i.nome, i.chave, i.grupo, i.pagina_titulo, i.secao, i.passos,
           ...(i.opcoes || []).map((o) => o.texto)].filter(Boolean).join(" "));

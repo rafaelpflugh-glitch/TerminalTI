@@ -366,6 +366,20 @@ class TerminalTIAgent:
             confirmacao_pendente=pending,
         )
 
+    def preparar_pjl_critico(self, comando: str, ip: str, community: str = "public") -> AgentResponse:
+        return self._preparar_confirmacao_critica(
+            tool="critico_enviar_pjl",
+            kwargs={"ip": ip, "comando": comando},
+            titulo="Comando PJL que apaga ou regrava dados",
+            ip=ip,
+            resumo_parametros=comando,
+            riscos=[
+                "Pode apagar arquivos, configurações ou programação interna da impressora.",
+                "Não há como desfazer pelo Terminal TI.",
+            ],
+            community=community,
+        )
+
     def _executar_acao_confirmada(self, pin_informado: str) -> AgentResponse:
         pending = self.acao_pendente
         if pending is None:
@@ -647,7 +661,9 @@ class TerminalTIAgent:
                 kwargs_painel["bipe_adf"] = False
             elif any(k in norm for k in ("lig", "ativ", "habilit", "on", "com ")):
                 kwargs_painel["bipe_adf"] = True
-        if any(k in norm for k in ("ativar vnc", "ligar vnc", "habilitar vnc", "painel remoto", "espelhamento")):
+        if not re.search(r"\b(desativ|deslig|desabilit)\w*\s+(o\s+)?(vnc|painel remoto|espelhamento)", norm) and any(
+            k in norm for k in ("ativar vnc", "ligar vnc", "habilitar vnc", "painel remoto", "espelhamento")
+        ):
             kwargs_painel["ativar_vnc"] = True
         if kwargs_painel:
             kwargs_painel["ip"] = ip
@@ -803,7 +819,9 @@ class TerminalTIAgent:
 
         return None
 
-    def _executar_ferramenta_whitelist(self, nome: str, kwargs: Dict[str, Any], motor: str) -> AgentResponse:
+    def _executar_ferramenta_whitelist(
+        self, nome: str, kwargs: Dict[str, Any], motor: str, community: str = "public"
+    ) -> AgentResponse:
         if nome == "__ajuda__":
             return AgentResponse(ok=True, motor=motor, acao="ajuda", mensagem=_texto_ajuda())
 
@@ -827,6 +845,21 @@ class TerminalTIAgent:
                 motor="ANTI-BRICK",
                 acao=nome,
                 mensagem=f"🛡️ Ferramenta '{nome}' não pertence à Whitelist Segura e não pode ser executada sem confirmação.",
+            )
+
+        if nome == "configurar_painel_geral" and kwargs.get("ativar_vnc"):
+            ip_alvo = str(kwargs.get("ip", ""))
+            return self._preparar_confirmacao_critica(
+                tool=nome,
+                kwargs=kwargs,
+                titulo="Ligar o painel remoto (VNC)",
+                ip=ip_alvo,
+                resumo_parametros="Painel remoto ligado, sem senha",
+                riscos=[
+                    "Qualquer pessoa na rede poderá ver e controlar a tela da impressora.",
+                    "Fica ligado até ser desativado na página da impressora.",
+                ],
+                community=community,
             )
 
         func = SAFE_TOOL_REGISTRY[nome]
@@ -929,7 +962,7 @@ FERRAMENTAS SEGURAS PERMITIDAS (execução direta):
                 args["ip"] = ip
             if tool_name == "escanear_rede_lexmark" and "ip_referencia" not in args:
                 args["ip_referencia"] = ip
-            return self._executar_ferramenta_whitelist(tool_name, args, motor=motor_tag)
+            return self._executar_ferramenta_whitelist(tool_name, args, motor=motor_tag, community=community)
 
         return AgentResponse(
             ok=True,
@@ -996,7 +1029,7 @@ FERRAMENTAS SEGURAS PERMITIDAS (execução direta):
         resolvido = self._resolver_local(texto, ip_alvo, community)
         if resolvido is not None:
             nome_tool, kwargs = resolvido
-            return self._executar_ferramenta_whitelist(nome_tool, kwargs, motor="LOCAL-OFFLINE")
+            return self._executar_ferramenta_whitelist(nome_tool, kwargs, motor="LOCAL-OFFLINE", community=community)
 
         # 5. Motor B (Gemini API na nuvem, se ativado e com chave)
         self.recarregar_config()

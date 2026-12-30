@@ -314,6 +314,7 @@ async function sendAgentCommand(cmdText, echoUser = true) {
     if (res.confirmacao_pendente) {
       openPinModal(res.confirmacao_pendente);
     }
+    return res;
   } finally {
     $("btn-agent-send").disabled = false;
   }
@@ -529,12 +530,7 @@ document.addEventListener("DOMContentLoaded", () => {
     addLog(r.resumo); toast("Página de menu nativa enviada (@PJL LPRINTMENUS)");
   });
   $("qa-backup").addEventListener("click", () => switchView("backup"));
-  $("qa-vnc").addEventListener("click", async () => {
-    const r = await api("/api/system/panel", { ativar_vnc: true });
-    addLog(r.resumo);
-    window.open(`http://${currentIp()}/cgi-bin/dynamic/printer/config/remote_oppanel.html`, "_blank");
-    toast("Painel remoto VNC ativado");
-  });
+  $("qa-vnc").addEventListener("click", () => sendAgentCommand("ativar vnc", false));
 
   // Agente TI
   $("btn-agent-send").addEventListener("click", () => {
@@ -582,11 +578,17 @@ document.addEventListener("DOMContentLoaded", () => {
     state.pendingPin = null;
     sendAgentCommand("CANCELAR", false);
   });
-  $("btn-pin-confirm").addEventListener("click", () => {
+  $("btn-pin-confirm").addEventListener("click", async () => {
     const pin = $("pin-input").value.trim();
+    const pend = state.pendingPin;
     closeModal("modal-pin");
     state.pendingPin = null;
-    sendAgentCommand(`CONFIRMAR ${pin}`, false);
+    const res = await sendAgentCommand(`CONFIRMAR ${pin}`, false);
+    toast(res.mensagem.split("\n")[0], !res.ok);
+    if (pend.tool === "critico_enviar_pjl") $("eng-output").textContent = res.mensagem;
+    if (pend.tool === "configurar_painel_geral" && res.ok) {
+      window.open(`http://${pend.ip}/cgi-bin/dynamic/printer/config/remote_oppanel.html`, "_blank");
+    }
   });
 
   // Tela Inicial & Papel
@@ -686,7 +688,7 @@ document.addEventListener("DOMContentLoaded", () => {
     addLog(r.resumo); toast("Mensagem gravada no visor LCD");
   });
   $("btn-panel-apply").addEventListener("click", async () => {
-    const r = await api("/api/system/panel", { brilho: Number($("inp-brilho").value), bipe_adf: $("chk-bipe").checked, ativar_vnc: true });
+    const r = await api("/api/system/panel", { brilho: Number($("inp-brilho").value), bipe_adf: $("chk-bipe").checked });
     addLog(r.resumo); toast("Preferências de painel aplicadas");
   });
 
@@ -752,6 +754,7 @@ document.addEventListener("DOMContentLoaded", () => {
   // Engenharia & Zona Crítica
   $("btn-eng-pjl").addEventListener("click", async () => {
     const r = await api("/api/engineering/pjl", { comando: $("inp-pjl").value });
+    if (r.confirmacao_pendente) return openPinModal(r.confirmacao_pendente);
     $("eng-output").textContent = r.resumo;
     addLog(`PJL: ${$("inp-pjl").value}`);
   });
