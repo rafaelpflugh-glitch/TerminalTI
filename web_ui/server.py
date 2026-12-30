@@ -32,6 +32,7 @@ from core.agent import (
     testar_chave_gemini,
 )
 from core.backup_exporter import exportar_backup_estruturado, importar_ucf_seguro
+from core.controle_mapa import ControleErro, alterar_item, ler_item
 from core.catalog import (
     ICONES_HOME_CAMPOS,
     MODO_SCANNER_OPCOES,
@@ -428,6 +429,16 @@ def _dispatch_api(path: str, body: Dict[str, Any], ip_inicial: str) -> Dict[str,
         portas = escanear_portas_impressora(ip)
         return {"ok": True, "portas": portas, "resumo": "\n".join(f"{k}: {v}" for k, v in portas.items())}
 
+    # Mapa: leitura de um item e alteração conferida (somente bancada)
+    if path in ("/api/mapa/ler", "/api/mapa/alterar"):
+        item_id = str(body.get("id") or "")
+        try:
+            if path == "/api/mapa/ler":
+                return ler_item(ip, item_id, community)
+            return alterar_item(ip, item_id, body.get("valor", ""), body.get("valor_lido", ""))
+        except ControleErro as erro:
+            return {"ok": False, "erro": str(erro)}
+
     # 13. Agente TI (inclui confirmação crítica com PIN!)
     if path == "/api/agent/command":
         cmd = str(body.get("comando") or "").strip()
@@ -565,6 +576,11 @@ def _criar_handler(ip_inicial: str):
         def do_POST(self):
             parsed = urlparse(self.path)
             rota = parsed.path
+            # Um site aberto em outro navegador não pode comandar a impressora por aqui.
+            origem = self.headers.get("Origin")
+            if origem and urlparse(origem).netloc != self.headers.get("Host"):
+                self.send_error(403, "Origem nao permitida")
+                return
             length = int(self.headers.get("Content-Length") or "0")
             body_raw = self.rfile.read(length) if length > 0 else b"{}"
             try:

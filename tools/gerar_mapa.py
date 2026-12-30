@@ -16,6 +16,8 @@ from collections import Counter
 from html.parser import HTMLParser
 from pathlib import Path
 
+import acoes_documentadas as doc
+
 RAIZ = Path(__file__).resolve().parent.parent
 COLETA = RAIZ / "Mapa_Coleta"
 DUMP_EWS = Path(r"C:\PrinterAssistant\coleta_printer\ews_dump")
@@ -24,6 +26,7 @@ DESTINO = RAIZ / "data" / "mapa_mx611.json"
 
 SENSIVEL = re.compile(r"passw|senha|secret|segredo|\bpin\b|credential|private.?key|community|comunidade", re.I)
 LIM_TEXTO = 160
+EWS_VALIDADOS = {"0.system.16384"}      # alterados e conferidos na bancada
 
 
 def limpar(texto: str) -> str:
@@ -226,6 +229,8 @@ def ler_ews() -> list:
                 leitura="confirmada" if vivo else "cópia de julho",
             )
             novo["paginas"] = [caminho]
+            if chave in EWS_VALIDADOS:
+                novo["escrita"] = "validada"
             if tipo == "oculto":
                 novo["oculto"] = True
             if tipo == "senha":
@@ -240,6 +245,9 @@ def ler_ews() -> list:
             itens.append(item("EWS", caminho.rsplit("/", 1)[-1], titulo, grupo, tipo="ação", acesso="escrita",
                               risco=risco, envio=envio, paginas=[caminho],
                               leitura="confirmada" if vivo else "cópia de julho"))
+    for caminho, nome in doc.EWS_CONSULTAS:
+        itens.append(item("EWS", caminho.rsplit("/", 1)[-1] + "#página", nome, "Relatórios e consultas", tipo="consulta",
+                          acesso="leitura", escrita="não se aplica", paginas=[caminho]))
     for i in itens:
         if i["tipo"] == "oculto":
             i["acesso"] = "interno"
@@ -275,7 +283,7 @@ ACOES_PJL = [
     ("INITIALIZE", "Volta as variáveis PJL ao padrão de fábrica", "alto"),
     ("RESET", "Volta o ambiente do trabalho atual ao padrão", "baixo"),
     ("LPRINTMENUS", "Imprime a página de configurações de menu", "baixo"),
-    ("LPRINTTESTPAGE", "Imprime a página de teste", "baixo"),
+    ("LPRINTTESTPAGE", "Página de teste (na MX611, sai a página de menus)", "baixo"),
     ("LPRINTDIRECTORY", "Imprime o diretório interno", "baixo"),
     ("LPRINTPCLFONTS", "Imprime a lista de fontes PCL", "baixo"),
     ("LPRINTPSFONTS", "Imprime a lista de fontes PostScript", "baixo"),
@@ -317,7 +325,14 @@ def ler_pjl() -> list:
             risco="alto" if var in ("PASSWORD", "CPLOCK", "LRESET", "LDOWNLOADTARGET") else "baixo",
             leitura="confirmada"))
     itens += [item("PJL", c, n, "Ações", tipo="ação", acesso="escrita", risco=r, leitura="não se aplica",
-                   comando=f"@PJL {c}") for c, n, r in ACOES_PJL]
+                   comando=f"@PJL {c}", escrita="validada" if c == "LPRINTMENUS" else "não testada")
+              for c, n, r in ACOES_PJL]
+    for comando, nome, grupo, risco, obs in doc.PJL:
+        consulta = grupo == "Consultas"
+        itens.append(item("PJL", comando.split(" DEVICE=flash")[0], nome, grupo, tipo="consulta" if consulta else "ação",
+                          acesso="leitura" if consulta else "escrita", risco=risco, comando=f"@PJL {comando}",
+                          leitura="não testada" if consulta else "não se aplica",
+                          escrita="não se aplica" if consulta else "não testada", dica=obs, fonte=doc.FONTE_PLI))
     return itens
 
 
@@ -417,6 +432,17 @@ def ler_painel() -> list:
     itens.append(item("PAINEL", "menu-2-6", "Entrar no Menu de Configuração", "Energia", tipo="ação", acesso="físico",
                       risco="médio", leitura="não se aplica", escrita="feita no painel",
                       passos="Ligar a impressora segurando as teclas 2 e 6"))
+    comum = {"tipo": "ação", "acesso": "físico", "leitura": "não se aplica", "escrita": "feita no painel",
+             "fonte": doc.FONTE_MX51X}
+    itens += [item("PAINEL", chave, nome, "Entradas especiais", risco=risco, passos=passos, **comum)
+              for chave, nome, risco, passos in doc.ENTRADAS]
+    for prefixo, grupo, lista in (("diag", "Menu de Diagnóstico (3+6)", doc.DIAGNOSTICO),
+                                  ("config", "Menu de Configuração (2+6)", doc.CONFIGURACAO)):
+        itens += [item("PAINEL", f"{prefixo}: {caminho}", nome, grupo, risco=risco, passos=caminho, **comum)
+                  for caminho, nome, risco in lista]
+    itens += [item("PAINEL", f"se: {caminho}", nome, "Menu de serviço web (/se)", risco=risco,
+                   passos=f"Abrir http://IP/se no navegador > {caminho}",
+                   **{**comum, "acesso": "navegador", "escrita": "não testada"}) for caminho, nome, risco in doc.SERVICO_WEB]
     return itens
 
 

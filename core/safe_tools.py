@@ -29,6 +29,7 @@ from typing import Any, Dict, List, Optional
 
 from core.backup_exporter import exportar_backup_estruturado
 from core.catalog import ICONES_HOME_CAMPOS, MODO_SCANNER_OPCOES
+from core.controle_mapa import consultar_mapa
 from core.esf_manager import listar_apps_embarcados
 from core.ews_client import EWSClientError, LexmarkEWSClient
 from core.network_discovery import descobrir_impressoras_hibrido
@@ -969,6 +970,7 @@ SAFE_TOOL_REGISTRY = {
     "configurar_painel_geral": configurar_painel_geral,
     "listar_embarcados_seguro": listar_embarcados_seguro,
     "exportar_backup_rapido": exportar_backup_rapido,
+    "consultar_mapa": consultar_mapa,
 }
 
 

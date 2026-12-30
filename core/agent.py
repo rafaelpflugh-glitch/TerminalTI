@@ -35,6 +35,7 @@ import unicodedata
 
 import requests
 
+from core.controle_mapa import consultar_mapa
 from core.safe_tools import (
     BOTOES_HOME_ALIASES,
     CRITICAL_TOOL_REGISTRY,
@@ -257,6 +258,7 @@ def _texto_ajuda() -> str:
         "                         'ocultar fax', 'mostrar email', 'deixar só cópia e usb'\n"
         "• Relatório Zero-Driver: 'imprimir relatório de bancada', 'imprimir página de teste'\n"
         "• Impressão Segura     : 'papel A4', 'papel carta', 'ativar duplex', 'ligar modo eco', 'densidade 4'\n"
+        "• Mapa da MX611        : 'mapa fusor', 'mapa bandeja', 'mapa reset' (comandos, menus e testes)\n"
         "• Rede & Auditoria     : 'varrer rede', 'testar portas', 'variáveis pjl jam', 'limpar avisos'\n"
         "\n🟠 OPERAÇÕES CRÍTICAS CONTROLADAS (pré-checagem + alerta + confirmação com PIN):\n"
         "• Padrões de Fábrica   : 'restaurar padrões de fábrica' (ou '... rede' / '... apps')\n"
@@ -883,6 +885,7 @@ FERRAMENTAS SEGURAS PERMITIDAS (execução direta):
 16. imprimir_relatorio_nativo(ip, tipo) -> tipo: "menus" (@PJL LPRINTMENUS), "diretorio", "fontes_pcl", "fontes_ps"
 17. listar_embarcados_seguro(ip) -> lista aplicativos embarcados eSF / NDD instalados
 18. exportar_backup_rapido(ip, community) -> exporta backup 4 categorias + .zip
+19. consultar_mapa(texto) -> pesquisa comandos, menus, configurações e testes conhecidos da MX611 (1 a 3 palavras-chave)
 """
 
         prompt_sistema = (
@@ -979,6 +982,11 @@ FERRAMENTAS SEGURAS PERMITIDAS (execução direta):
 
         ip_alvo = _extrair_ip_alvo(texto, ip_padrao)
 
+        # Consulta ao mapa: só pesquisa, por isso vem antes das operações críticas
+        m_mapa = re.match(r"^(?:mapa|(?:buscar|procurar|consultar) no mapa)\s+(.+)$", norm)
+        if m_mapa:
+            return self._executar_ferramenta_whitelist("consultar_mapa", {"texto": m_mapa.group(1)}, motor="LOCAL-OFFLINE")
+
         # 3. Nível 2 — Operações Críticas Controladas (nunca executam sem PIN!)
         critico_resp = self._resolver_critico_local(texto, ip_alvo, community)
         if critico_resp is not None:
@@ -994,6 +1002,11 @@ FERRAMENTAS SEGURAS PERMITIDAS (execução direta):
         self.recarregar_config()
         if self.config.get("usar_llm") and self.config.get("api_key"):
             return self._chamar_gemini_cloud(texto, ip_alvo, community)
+
+        no_mapa = consultar_mapa(texto)
+        if no_mapa["ok"]:
+            return AgentResponse(ok=True, motor="LOCAL-OFFLINE", acao="consultar_mapa", dados=no_mapa,
+                                 mensagem=f"Não executei nada. {no_mapa['resumo']}")
 
         return AgentResponse(
             ok=False,

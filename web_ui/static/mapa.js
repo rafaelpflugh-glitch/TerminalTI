@@ -1,4 +1,4 @@
-/* Mapa da MX611: consulta do catálogo data/mapa_mx611.json. Somente leitura. */
+/* Mapa da MX611: consulta do catálogo data/mapa_mx611.json, com leitura e alteração conferida. */
 (() => {
   const POR_PAGINA = 100;
   const mapa = { itens: null, visiveis: POR_PAGINA };
@@ -45,8 +45,93 @@
       ["Possível equivalente remoto", eq && `${eq.canal}: ${eq.chave}`],
       ["Observação", i.dica],
       ["Valores", opcoes.join("\n")],
+      ["Fonte", i.fonte],
     ].filter(([, v]) => v);
   }
+
+  function campoValor(i, atual) {
+    if (i.tipo === "número") {
+      const n = document.createElement("input");
+      Object.assign(n, { type: "number", min: i.minimo, max: i.maximo, value: atual });
+      n.className = "input";
+      return n;
+    }
+    const s = document.createElement("select");
+    s.className = "select";
+    const opcoes = i.tipo === "sim/não" ? [{ valor: "1", texto: "Sim" }, { valor: "0", texto: "Não" }] : i.opcoes;
+    opcoes.forEach((o) => s.appendChild(new Option(o.texto || o.valor, o.valor)));
+    s.value = atual;
+    return s;
+  }
+
+  function botao(texto, acao) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "btn btn-sm";
+    b.textContent = texto;
+    b.addEventListener("click", acao);
+    return b;
+  }
+
+  /* Ler agora > escolher o novo valor > Alterar > a impressora é relida > Voltar ao anterior. */
+  function controles(i) {
+    const caixa = document.createElement("div");
+    caixa.className = "mapa-controle";
+    const saida = document.createElement("div");
+    saida.className = "mapa-valor";
+    saida.setAttribute("role", "status");
+    const acoes = document.createElement("div");
+    acoes.className = "mapa-acoes";
+    let ip = "";
+
+    async function executar(mensagem, caminho, dados) {
+      caixa.querySelectorAll("button, input, select").forEach((e) => { e.disabled = true; });
+      saida.textContent = mensagem;
+      try {
+        return await api(caminho, { id: i.id, ip, ...dados });
+      } catch (erro) {
+        saida.textContent = erro.message;
+        acoes.replaceChildren(botao("Ler de novo", ler));
+        return null;
+      }
+    }
+
+    function editar(atual, anterior) {
+      const campo = campoValor(i, atual);
+      campo.setAttribute("aria-label", `Novo valor de ${i.nome}`);
+      const enviar = (valor) => alterar(valor, atual);
+      acoes.replaceChildren(campo, botao("Alterar", () => {
+        if (campo.reportValidity()) enviar(campo.value);
+      }));
+      if (anterior !== undefined && anterior !== atual) acoes.append(botao("Voltar ao valor anterior", () => enviar(anterior)));
+    }
+
+    async function ler() {
+      ip = currentIp();
+      const r = await executar("Lendo...", "/api/mapa/ler", {});
+      if (!r) return;
+      saida.textContent = `Valor atual em ${ip}: ${r.texto || "(vazio)"}`;
+      if (r.alteravel) editar(r.valor);
+      else {
+        acoes.replaceChildren(botao("Ler de novo", ler));
+        if (i.acesso === "leitura e escrita") saida.textContent += `\n${r.motivo}`;
+      }
+    }
+
+    async function alterar(valor, lido) {
+      const r = await executar("Alterando e conferindo...", "/api/mapa/alterar", { valor, valor_lido: lido });
+      if (!r) return;
+      saida.textContent = r.mensagem;
+      editar(r.valor, r.anterior);
+    }
+
+    acoes.append(botao("Ler agora", ler));
+    caixa.append(saida, acoes);
+    return caixa;
+  }
+
+  const podeLer = (i) => !i.sensivel && !["ação", "senha", "arquivo"].includes(i.tipo) && i.canal !== "PAINEL"
+    && !(i.canal === "PJL" && i.tipo === "consulta" && !i.chave.startsWith("INFO "));
 
   function alternarDetalhe(tr, i) {
     if (tr.nextSibling && tr.nextSibling.classList?.contains("mapa-detalhe")) {
@@ -66,6 +151,7 @@
       dl.append(dt, dd);
     });
     td.appendChild(dl);
+    if (podeLer(i)) td.appendChild(controles(i));
     linha.appendChild(td);
     tr.after(linha);
   }
@@ -124,7 +210,7 @@
         i._busca = semAcento([i.nome, i.chave, i.grupo, i.pagina_titulo, i.secao, i.passos,
           ...(i.opcoes || []).map((o) => o.texto)].filter(Boolean).join(" "));
       });
-      el("mapa-sub").textContent = `${dados.modelo}, firmware ${dados.firmware}. Só consulta: nada é enviado à impressora.`;
+      el("mapa-sub").textContent = `${dados.modelo}, firmware ${dados.firmware}. Alterações só na impressora de bancada.`;
       preencher("mapa-canal", [...new Set(mapa.itens.map((i) => i.canal))]);
       preencher("mapa-grupo", [...new Set(mapa.itens.map((i) => i.grupo))].sort((a, b) => a.localeCompare(b, "pt-BR")));
       desenhar();

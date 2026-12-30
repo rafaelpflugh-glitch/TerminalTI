@@ -58,3 +58,6 @@ Backups/
 
 # Coleta da bancada: contem valores reais da impressora
 Mapa_Coleta/
+
+# Alteracoes feitas pela tela do mapa: contem valores reais
+Historico_Alteracoes.jsonl
