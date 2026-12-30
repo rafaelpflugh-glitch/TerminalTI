@@ -26,6 +26,7 @@ from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 import webbrowser
 
+from core import firmware
 from core.agent import (
     TerminalTIAgent,
     carregar_config_agente,
@@ -185,6 +186,9 @@ def _salvar_temp_base64(nome: str, b64_data: str) -> Path:
 def _dispatch_api(path: str, body: Dict[str, Any], ip_inicial: str) -> Dict[str, Any]:
     ip = str(body.get("ip") or ip_inicial or "192.168.14.134").strip()
     community = str(body.get("community") or "public").strip() or "public"
+
+    if firmware.ocupada(ip) and path not in ("/api/state", "/api/firmware/status"):
+        return {"ok": False, "erro": f"Firmware em andamento em {ip}. Espere terminar para usar esta impressora."}
 
     # 1. Estado inicial / catálogo / preferências persistentes
     if path == "/api/state":
@@ -449,7 +453,7 @@ def _dispatch_api(path: str, body: Dict[str, Any], ip_inicial: str) -> Dict[str,
 
     if path == "/api/contador/manutencao":
         try:
-            return {"ok": True, "ip": ip, **LexmarkEWSClient(ip, timeout=60).ler_contador_manutencao()}
+            return {"ok": True, "ip": ip, **LexmarkEWSClient(ip, timeout=15).ler_contador_manutencao()}
         except Exception as erro:
             return {"ok": False, "erro": f"Não foi possível ler o contador em {ip}: {erro}"}
 
@@ -500,12 +504,17 @@ def _dispatch_api(path: str, body: Dict[str, Any], ip_inicial: str) -> Dict[str,
         ok, msg = testar_chave_gemini(chave, modelo)
         return {"ok": ok, "mensagem": msg}
 
-    # 14. Firmware upload para fluxo crítico (salva em temp e solicita confirmação com PIN via Agente!)
-    if path == "/api/critical/prepare_firmware":
-        tmp = _salvar_temp_base64(body.get("nome", "firmware.fls"), body.get("conteudo_b64", ""))
+    # 14. Firmware: lista da pasta, preparo (PIN) e andamento
+    if path == "/api/firmware/status":
+        return {**firmware.estado(), "ok_final": firmware.estado()["ok"], "ok": True}
+
+    if path == "/api/firmware/listar":
+        instalado = firmware.ler_instalado(ip, community)
+        return {"ok": True, "ip": ip, "instalado": instalado, "arquivos": firmware.listar_para(instalado)}
+
+    if path == "/api/firmware/preparar":
         with _AGENTE_LOCK:
-            resp = _AGENTE_SINGLETON.processar_comando(f'atualizar firmware "{tmp}"', ip_padrao=ip, community=community)
-        return _resposta_agente(resp)
+            return _resposta_agente(_AGENTE_SINGLETON.preparar_firmware(str(body.get("caminho") or ""), ip, community))
 
     return {"ok": False, "erro": f"Endpoint desconhecido: {path}"}
 

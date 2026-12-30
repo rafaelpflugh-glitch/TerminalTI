@@ -27,6 +27,7 @@ import socket
 import time
 from typing import Any, Dict, List, Optional
 
+from core import firmware
 from core.backup_exporter import exportar_backup_estruturado
 from core.catalog import ICONES_HOME_CAMPOS, MODO_SCANNER_OPCOES
 from core.controle_mapa import consultar_mapa
@@ -1018,38 +1019,6 @@ def validar_pre_voo_ip_estatico(novo_ip: str, mascara: str, gateway: str) -> Dic
     }
 
 
-def validar_pre_voo_firmware(caminho_fls: str) -> Dict[str, Any]:
-    """
-    Pré-checagem obrigatória para atualização de firmware:
-    - arquivo precisa existir;
-    - extensão .fls (ou .bin);
-    - tamanho >= 100 KB (rejeita arquivos vazios/corrompidos/texto);
-    - inspeciona cabeçalho para confirmar assinatura PJL/UEL/Lexmark.
-    """
-    arq = Path(str(caminho_fls or "").strip().strip("\"'"))
-    if not arq.is_file():
-        raise ValueError(f"Arquivo de firmware não encontrado: '{arq}'")
-    if arq.suffix.lower() not in (".fls", ".bin"):
-        raise ValueError(f"Extensão inválida '{arq.suffix}'. Apenas arquivos .fls ou .bin são aceitos.")
-
-    tamanho = arq.stat().st_size
-    if tamanho < 100 * 1024:
-        raise ValueError(
-            f"Arquivo muito pequeno ({tamanho} bytes). Um firmware Lexmark real tem vários MB; "
-            "envio bloqueado para evitar risco de brick."
-        )
-
-    cabecalho = arq.read_bytes()[:512]
-    tem_assinatura_pjl = (b"\x1b%-12345X" in cabecalho) or (b"@PJL" in cabecalho) or (b"LEXMARK" in cabecalho.upper())
-
-    return {
-        "caminho": str(arq.resolve()),
-        "nome": arq.name,
-        "tamanho_mb": round(tamanho / (1024 * 1024), 2),
-        "assinatura_lexmark": tem_assinatura_pjl,
-    }
-
-
 OID_UPTIME = "1.3.6.1.2.1.1.3.0"
 OID_SERIAL = "1.3.6.1.2.1.43.5.1.1.17.1"
 ESPERA_QUEDA = 60.0  # tempo para a impressora começar a reiniciar
@@ -1159,18 +1128,14 @@ def critico_mudar_ip_estatico(ip: str, novo_ip: str, mascara: str, gateway: str)
     }
 
 
-def critico_atualizar_firmware(ip: str, caminho_fls: str) -> Dict[str, Any]:
+def critico_atualizar_firmware(ip: str, caminho_fls: str, serial: str, codigo: str, community: str = "public") -> Dict[str, Any]:
     ip = _validar_ip(ip)
-    info = validar_pre_voo_firmware(caminho_fls)
-    res = LexmarkEWSClient(ip, timeout=30.0).enviar_firmware_http(info["caminho"])
+    firmware.iniciar(ip, caminho_fls, serial, codigo, community)
     return {
         "ok": True,
         "ip": ip,
-        "arquivo": info["nome"],
-        "resumo": (
-            f"✅ Firmware '{info['nome']}' ({info['tamanho_mb']} MB) enviado para {ip} (HTTP {res.get('status_code')})!\n"
-            "⚠️ NÃO DESLIGUE A IMPRESSORA! Aguarde a gravação na flash e a reinicialização completa (pode levar 3 a 8 minutos)."
-        ),
+        "resumo": f"Envio do firmware {codigo} iniciado em {ip}. NÃO DESLIGUE a impressora nem este PC. "
+                  "Acompanhe em Engenharia > Firmware.",
     }
 
 

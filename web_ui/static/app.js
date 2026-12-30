@@ -301,6 +301,41 @@ function appendChat(role, text, meta = "", cls = "") {
   box.scrollTop = box.scrollHeight;
 }
 
+// Mostra o andamento do firmware; o envio roda no programa e continua mesmo se a tela recarregar.
+async function acompanharFirmware() {
+  if (state.fwAtivo) return;
+  let e = {};
+  try {
+    do {
+      try {
+        e = await (await fetch("/api/firmware/status", { method: "POST", body: "{}" })).json();
+      } catch {
+        e = { ativo: state.fwAtivo, texto: "O programa não respondeu. NÃO DESLIGUE a impressora.", percentual: 0 };
+      }
+      if (e.ativo) {
+        state.fwAtivo = true;
+        $("btn-crit-fw").disabled = $("btn-fw-ler").disabled = true;
+        $("fw-trilha").hidden = false;
+        $("fw-barra").style.width = `${e.percentual}%`;
+        $("fw-saida").textContent = `${e.ip}: ${e.texto}${e.fase === "envio" ? ` ${e.percentual}%` : ""}`;
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+    } while (e.ativo);
+    if (e.fase === "fim") {
+      $("fw-saida").textContent = `${e.ip}: ${e.texto}`;
+      if (state.fwAtivo) {
+        addLog(`Firmware em ${e.ip}: ${e.texto}`);
+        toast(e.texto.split("\n")[0], !e.ok_final);
+      }
+    }
+  } finally {
+    state.fwAtivo = false;
+    $("fw-trilha").hidden = true;
+    $("btn-fw-ler").disabled = false;
+    $("btn-crit-fw").disabled = !($("fw-caminho").value.trim() || $("fw-lista").value);
+  }
+}
+
 async function sendAgentCommand(cmdText, echoUser = true) {
   const cmd = (cmdText || "").trim();
   if (!cmd) return;
@@ -588,6 +623,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const res = await sendAgentCommand(`CONFIRMAR ${pin}`, false);
     toast(res.mensagem.split("\n")[0], !res.ok);
     if (critico) $("eng-output").textContent = res.mensagem;
+    if (pend.tool === "critico_atualizar_firmware" && res.ok) acompanharFirmware();
     if (pend.tool === "configurar_painel_geral" && res.ok) {
       window.open(`http://${pend.ip}/cgi-bin/dynamic/printer/config/remote_oppanel.html`, "_blank");
     }
@@ -843,16 +879,42 @@ document.addEventListener("DOMContentLoaded", () => {
       $("btn-painel-conferir").disabled = false;
     }
   });
-  $("btn-crit-fw").addEventListener("click", async () => {
-    const file = $("file-fw").files[0];
-    if (!file) return toast("Selecione um arquivo .fls ou .bin", true);
-    const b64 = await readFileAsBase64(file);
-    const r = await api("/api/critical/prepare_firmware", { nome: file.name, conteudo_b64: b64 });
-    addLog(r.mensagem);
-    if (r.confirmacao_pendente) {
-      openPinModal(r.confirmacao_pendente);
-    } else {
-      toast(r.mensagem, true);
+  // Firmware
+  const fwLiberar = () => {
+    const nada = state.fwAtivo || !($("fw-caminho").value.trim() || $("fw-lista").value);
+    $("btn-crit-fw").disabled = nada;
+  };
+  $("fw-lista").addEventListener("change", fwLiberar);
+  $("fw-caminho").addEventListener("input", fwLiberar);
+  $("btn-fw-ler").addEventListener("click", async () => {
+    $("btn-fw-ler").disabled = true;
+    $("fw-lista").replaceChildren(new Option("Leia a impressora primeiro", ""));
+    $("fw-lista").disabled = true;
+    fwLiberar();
+    $("fw-saida").textContent = "Lendo a impressora e a pasta de firmware...";
+    try {
+      const r = await api("/api/firmware/listar");
+      const verbo = { atualizar: "atualizar", voltar: "voltar versão", regravar: "mesma versão" };
+      const opcoes = r.arquivos.map((a) => {
+        const o = new Option(`${a.codigo}, ${a.data} (${a.bloqueio ? "bloqueado" : verbo[a.sentido]})`, a.caminho);
+        o.disabled = !!a.bloqueio;
+        return o;
+      });
+      $("fw-lista").replaceChildren(new Option(opcoes.length ? "Escolha a versão" : "Nenhum arquivo deste modelo na pasta", ""), ...opcoes);
+      $("fw-lista").disabled = !opcoes.length;
+      const avisos = [...new Set(r.arquivos.map((a) => a.bloqueio).filter(Boolean))];
+      $("fw-saida").textContent = [`${r.instalado.modelo} em ${r.ip}, serial ${r.instalado.serial}: ${r.instalado.codigo}`, ...avisos].join("\n");
+    } catch (erro) {
+      $("fw-saida").textContent = erro.message;
+    } finally {
+      $("btn-fw-ler").disabled = false;
     }
   });
+  $("btn-crit-fw").addEventListener("click", async () => {
+    const r = await api("/api/firmware/preparar", { caminho: $("fw-caminho").value.trim() || $("fw-lista").value });
+    addLog(r.mensagem);
+    if (r.confirmacao_pendente) openPinModal(r.confirmacao_pendente);
+    else $("fw-saida").textContent = r.mensagem;
+  });
+  acompanharFirmware();
 });

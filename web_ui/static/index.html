@@ -630,12 +630,16 @@ Operações críticas (firmware, wipe, NVRAM, fábrica, IP estático) sempre exi
             </div>
           </div>
 
-          <div class="btn-row mb-12" style="align-items:flex-end;">
-            <div class="field" style="flex:1; max-width:440px;">
-              <label for="file-fw">Atualização de Firmware (.fls / .bin)</label>
-              <input type="file" id="file-fw" class="input" accept=".fls,.bin" style="padding-top:5px;" />
+          <div class="field mb-12">
+            <label for="fw-lista">Firmware</label>
+            <div class="btn-row">
+              <button class="btn" id="btn-fw-ler">Ler versão e buscar arquivos</button>
+              <select class="select" id="fw-lista" style="flex:1; max-width:440px;" disabled><option>Leia a impressora primeiro</option></select>
+              <button class="btn btn-danger-outline" id="btn-crit-fw" disabled>Enviar firmware</button>
             </div>
-            <button class="btn btn-danger-outline" id="btn-crit-fw">Preparar envio de firmware</button>
+            <input type="text" class="input" id="fw-caminho" style="max-width:640px; margin-top:8px;" placeholder="Outro arquivo: cole o caminho completo do .fls" />
+            <div class="code-output" id="fw-saida" style="margin-top:8px;">A versão instalada aparecerá aqui.</div>
+            <div class="progress-track" id="fw-trilha" style="margin-top:8px;" hidden><div class="progress-fill" id="fw-barra"></div></div>
           </div>
 
           <div class="btn-row">

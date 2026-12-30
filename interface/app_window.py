@@ -1873,20 +1873,20 @@ class TerminalTIApp:
         # Card 1: Envio de Firmware (.fls / .bin) e Macros
         c_fw = self._card(
             aba,
-            "Injeção de Firmware (.fls / .bin) e Macros de Bancada",
-            "Envia arquivos de atualização/downgrade de firmware via HTTP Code Update ou streaming direto na porta RAW 9100.",
+            "Envio de Macros de Bancada",
+            "Envia arquivos PJL, PRN, UCF ou XML pela porta RAW 9100. Firmware fica na tela nova.",
         )
         c_fw.columnconfigure(1, weight=1)
 
-        tk.Label(c_fw, text="Arquivo (.fls / .bin / .pjl):", bg=self.COR_PAINEL, fg=self.COR_TEXTO).grid(row=1, column=0, sticky="w", pady=4)
+        tk.Label(c_fw, text="Arquivo (.pjl / .prn / .ucf):", bg=self.COR_PAINEL, fg=self.COR_TEXTO).grid(row=1, column=0, sticky="w", pady=4)
         self.entry_arq_fw = tk.Entry(c_fw, bg=self.COR_PAINEL_2, fg=self.COR_TEXTO, insertbackground="#ffffff", relief="flat")
         self.entry_arq_fw.grid(row=1, column=1, sticky="ew", padx=8, pady=4, ipady=3)
 
         def _procurar_fw():
             arq = filedialog.askopenfilename(
                 parent=self.root,
-                title="Selecionar Arquivo de Firmware ou Macro",
-                filetypes=[("Firmware / PJL", "*.fls *.bin *.pjl *.prn *.ucf *.xml"), ("Todos os arquivos", "*.*")],
+                title="Selecionar Macro",
+                filetypes=[("Macros", "*.pjl *.prn *.ucf *.xml"), ("Todos os arquivos", "*.*")],
             )
             if arq:
                 self.entry_arq_fw.delete(0, "end")
@@ -1904,6 +1904,8 @@ class TerminalTIApp:
             caminho = self.entry_arq_fw.get().strip()
             if not caminho:
                 raise ValueError("Selecione um arquivo primeiro.")
+            if caminho.lower().endswith((".fls", ".bin")):
+                raise ValueError("Firmware só pela tela nova (Engenharia > Firmware), que confere modelo e versão.")
             def _prog(enviados, total):
                 pct = (enviados / total * 100) if total else 100
                 self.root.after(0, lambda: self.barra_progresso_fw.configure(value=pct))
@@ -1916,16 +1918,6 @@ class TerminalTIApp:
             command=lambda: self._executar_async("Injeção RAW 9100", _enviar_fw_raw9100),
             style="TI.Primary.TButton",
         ).pack(side="left", padx=(0, 8))
-
-        ttk.Button(
-            f_fw_btns,
-            text="🌐 Enviar Firmware via HTTP EWS (Code Update)",
-            command=lambda: self._executar_async(
-                "Upload HTTP Firmware",
-                lambda: self._ews().enviar_firmware_http(self.entry_arq_fw.get().strip()),
-            ),
-            style="TI.Secondary.TButton",
-        ).pack(side="left")
 
         # Card 2: Dicionário Categorizado e Editável PJL / SNMP
         c_dic = self._card(

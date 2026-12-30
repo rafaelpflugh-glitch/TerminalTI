@@ -1040,7 +1040,7 @@ tr:last-child td {
 .mapa-detalhe dd { margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
 .badge-danger { background: var(--danger-soft); color: var(--danger); }
 #mapa-mais { margin-top: 12px; }
-#mapa-mais[hidden], #btn-painel-conferir[hidden] { display: none; }
+#mapa-mais[hidden], #fw-trilha[hidden], #btn-painel-conferir[hidden] { display: none; }
 .mapa-controle { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
 .mapa-valor { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 260px; overflow: auto; font-size: 12px; }
 .mapa-valor:not(:empty) { margin-bottom: 8px; }

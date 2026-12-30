@@ -51,10 +51,23 @@ class Envio(unittest.TestCase):
         self.assertEqual(c.ler_data_apagamento(), "Tue 2026-07-14 12:34:36 STD")
 
     def test_contador_de_manutencao(self):
-        c = self.cliente("Printer Serial Number:   701644HH03ND3\n  stat 0, N NVNPAGES=140529.\n  stat 0, N NVMAINTCT=1084.\n")
+        def trava_no_fim():
+            yield b"Printer Serial Number:   701644HH03ND3\n  stat 0, N NVMAIN"
+            yield b"TCT=10"
+            yield b"84.\n"
+            raise requests.exceptions.ConnectionError("o resto não pode ser lido")
+
+        def abrir(partes):
+            c = self.cliente("índice")
+            fluxo = mock.MagicMock()
+            fluxo.__enter__.return_value.iter_content.return_value = partes
+            c.session.get.side_effect = [resposta("índice"), fluxo]
+            return c
+
+        c = abrir(trava_no_fim())
         self.assertEqual(c.ler_contador_manutencao(), {"valor": 1084, "serial": "701644HH03ND3"})
         with self.assertRaises(ec.EWSClientError):
-            self.cliente("outro modelo").ler_contador_manutencao()
+            abrir([b"outro modelo"]).ler_contador_manutencao()
 
     def test_demais_resets(self):
         for pagina, acao, dados in (

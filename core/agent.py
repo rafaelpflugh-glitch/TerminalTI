@@ -36,6 +36,7 @@ import unicodedata
 
 import requests
 
+from core import firmware
 from core.controle_mapa import consultar_mapa
 from core.safe_tools import (
     BOTOES_HOME_ALIASES,
@@ -43,7 +44,6 @@ from core.safe_tools import (
     IDIOMAS_MAPA,
     SAFE_TOOL_REGISTRY,
     identificar_alvo_rapido,
-    validar_pre_voo_firmware,
     validar_pre_voo_ip_estatico,
 )
 
@@ -368,6 +368,45 @@ class TerminalTIAgent:
             confirmacao_pendente=pending,
         )
 
+    def preparar_firmware(self, caminho: str, ip: str, community: str = "public") -> AgentResponse:
+        try:
+            instalado = firmware.ler_instalado(ip, community)
+            arquivo = firmware.ler_arquivo(caminho)
+            plano = firmware.avaliar(instalado, arquivo)
+            if plano["bloqueio"]:
+                raise ValueError(plano["bloqueio"])
+            if not firmware.processa_dados(ip):
+                raise ValueError(firmware.COMO_DESTRAVAR)
+        except Exception as erro:
+            return AgentResponse(
+                ok=False,
+                motor="CONFIRMACAO-CRITICA",
+                acao="pre_voo_falhou",
+                mensagem=f"Firmware não liberado. Nada foi enviado.\n• {erro}",
+            )
+        acao = {"atualizar": "Atualizar", "voltar": "Voltar", "regravar": "Regravar"}[plano["sentido"]]
+        riscos = ["NÃO DESLIGUE a impressora, o cabo de rede nem este PC até aparecer o resultado."]
+        if plano["sentido"] == "voltar":
+            riscos.append(
+                "Se esta versão for mais antiga que a de fábrica desta unidade, a impressora pode parar "
+                "e precisar de placa nova. O programa não consegue ler a versão de fábrica."
+            )
+        return self._preparar_confirmacao_critica(
+            tool="critico_atualizar_firmware",
+            kwargs={
+                "ip": ip,
+                "caminho_fls": arquivo["caminho"],
+                "serial": instalado["serial"],
+                "codigo": arquivo["codigo"],
+                "community": community,
+            },
+            titulo=f"{acao} firmware",
+            ip=ip,
+            resumo_parametros=f"{instalado['codigo']} → {arquivo['codigo']} ({arquivo['nome']}, {arquivo['tamanho_mb']} MB)",
+            riscos=riscos,
+            community=community,
+        )
+
     def preparar_pjl_critico(self, comando: str, ip: str, community: str = "public") -> AgentResponse:
         return self._preparar_confirmacao_critica(
             tool="critico_enviar_pjl",
@@ -413,6 +452,14 @@ class TerminalTIAgent:
                     f"❌ PIN incorreto ('{pin_informado}'). Operação NÃO executada.\n"
                     f"Digite exatamente 'CONFIRMAR {pending.token}' ou 'CANCELAR'."
                 ),
+            )
+
+        if firmware.ocupada(pending.ip):
+            return AgentResponse(
+                ok=False,
+                motor="CONFIRMACAO-CRITICA",
+                acao="firmware_em_andamento",
+                mensagem=f"Há um firmware em andamento em {pending.ip}. Espere terminar.",
             )
 
         # Consome a pendência antes de executar (uso único — evita dupla execução!)
@@ -604,34 +651,7 @@ class TerminalTIAgent:
                     ),
                 )
 
-            try:
-                info_fw = validar_pre_voo_firmware(caminho)
-            except ValueError as err:
-                return AgentResponse(
-                    ok=False,
-                    motor="CONFIRMACAO-CRITICA",
-                    acao="pre_voo_falhou",
-                    mensagem=f"❌ Pré-checagem de firmware BLOQUEOU o envio:\n• {err}",
-                )
-
-            aviso_assinatura = (
-                "Cabeçalho compatível com container PJL/Lexmark detectado."
-                if info_fw["assinatura_lexmark"]
-                else "ATENÇÃO EXTRA: cabeçalho PJL/Lexmark não identificado nos primeiros 512 bytes — confira 2x se este arquivo é mesmo um firmware oficial!"
-            )
-            return self._preparar_confirmacao_critica(
-                tool="critico_atualizar_firmware",
-                kwargs={"ip": ip, "caminho_fls": info_fw["caminho"]},
-                titulo="Atualização de Firmware via HTTP (EWS)",
-                ip=ip,
-                resumo_parametros=f"Arquivo: {info_fw['nome']} ({info_fw['tamanho_mb']} MB) — {aviso_assinatura}",
-                riscos=[
-                    "RISCO DE BRICK SE O ARQUIVO NÃO FOR EXATAMENTE DA FAMÍLIA/MODELO DESTA IMPRESSORA!",
-                    "NUNCA DESLIGUE A ENERGIA OU O CABO DE REDE durante o envio e a gravação na flash (3 a 8 minutos).",
-                    "Confira acima se o Modelo detectado via SNMP corresponde ao firmware escolhido antes de digitar o PIN.",
-                ],
-                community=community,
-            )
+            return self.preparar_firmware(caminho, ip, community)
 
         return None
 

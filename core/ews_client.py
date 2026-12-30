@@ -16,6 +16,7 @@ from html.parser import HTMLParser
 import io
 from pathlib import Path
 import re
+import time
 from typing import Dict, List, Optional, Tuple
 from urllib.parse import urljoin
 
@@ -622,25 +623,6 @@ class LexmarkEWSClient:
             raise EWSClientError(f"Arquivo não encontrado: {arq}")
         return self.importar_ucf_bytes(arq.read_bytes(), nome_arquivo=arq.name, endpoint=endpoint)
 
-    def enviar_firmware_http(self, caminho_fls: str) -> Dict[str, str]:
-        """
-        Envia arquivo de atualização de firmware (.fls / .bin) pelo endpoint HTTP
-        oficial do EWS (/cgi-bin/postpf/cgi-bin/dynamicpf/pf/config/gen/code_update.html).
-        """
-        arq = Path(caminho_fls)
-        if not arq.is_file():
-            raise EWSClientError(f"Arquivo de firmware não encontrado: {arq}")
-
-        url = self._url("/cgi-bin/postpf/cgi-bin/dynamicpf/pf/config/gen/code_update.html")
-        with open(arq, "rb") as fp:
-            files = {"code_update": (arq.name, fp, "application/octet-stream")}
-            try:
-                resp = self.session.post(url, files=files, timeout=300)
-                resp.raise_for_status()
-                return {"url": url, "status_code": str(resp.status_code), "arquivo": arq.name}
-            except Exception as erro:
-                raise EWSClientError(f"Erro no envio HTTP de firmware: {erro}") from erro
-
     def _enviar_reset(self, pagina: str, dados: Dict[str, str]) -> Dict[str, str]:
         """
         Abre a página, confere se o formulário é o esperado e envia `dados` uma única vez.
@@ -699,13 +681,24 @@ class LexmarkEWSClient:
         )
 
     def ler_contador_manutencao(self) -> Dict[str, object]:
-        """Páginas desde o último reset do contador de manutenção (só leitura, cerca de 10 s)."""
-        texto = self._decodificar(self._get_com_auth("/cgi-bin/sysdebugdata"))
-        valor = re.search(r"NVMAINTCT=(\d+)", texto)
-        serial = re.search(r"Printer Serial Number:\s*(\S+)", texto)
+        """Páginas desde o último reset do contador de manutenção (só leitura, de 5 a 20 s)."""
+        self._get_com_auth("/cgi-bin/dynamic/se_index.html")  # página leve: resolve HTTPS e login
+        # O diagnóstico tem 2,5 MB e pode travar no fim: para assim que o contador aparece.
+        dados = bytearray()
+        serial = valor = None
+        limite = time.monotonic() + 45
+        with self.session.get(self._url("/cgi-bin/sysdebugdata"), timeout=self.timeout, stream=True) as resp:
+            resp.raise_for_status()
+            for pedaco in resp.iter_content(16384):
+                inicio = max(0, len(dados) - 200)
+                dados += pedaco
+                serial = serial or re.search(rb"Printer Serial Number:\s*(\S+)\s", dados)
+                valor = re.compile(rb"NVMAINTCT=(\d+)\D").search(dados, inicio)
+                if valor or time.monotonic() > limite:
+                    break
         if not valor or not serial:
             raise EWSClientError("Esta impressora não informa o contador de manutenção pela rede.")
-        return {"valor": int(valor.group(1)), "serial": serial.group(1)}
+        return {"valor": int(valor.group(1)), "serial": serial.group(1).decode("ascii", "replace")}
 
     def ler_data_apagamento(self) -> str:
         """Data do último apagamento da memória, mostrada na página memwipe.html."""
